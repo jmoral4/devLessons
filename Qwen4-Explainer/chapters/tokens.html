@@ -1,4 +1,5 @@
 <p class="lead">Consider the phrase “Write a Python function”. The model receives four integers for these words, plus a record of who said them. Follow the third integer from its first byte to its 2,048 learned coordinates.</p>
+<p>New to tensors or attention? <a href="primer.html#rows">Trace two rows through a decoder</a> first. Here we work backward to find out which rows to fetch.</p>
 
 <h2 id="protocol">A conversation has a grammar</h2>
 <p>The application provides an ordered list of messages with roles and content. Qwen4’s chat encoder inserts boundaries, role names, newlines and a prefix that cues the next assistant turn. A reasoning setting can change this prefix and the system text. That changes what the model conditions on, even when the user’s question stays fixed.</p>
@@ -37,7 +38,7 @@
 </tbody>
 </table>
 </div>
-<p><strong>Conditioning via <code>reasoning_effort</code> without changing weights.</strong> Qwen4 exposes four reasoning presets—<code>off</code>, <code>low</code>, <code>high</code>, and <code>xhigh</code>—implemented purely inside the chat template and assistant prefix. Setting <code>reasoning_effort=off</code> bypasses internal deliberation (for example, pre-closing the thinking span so the model emits answer tokens immediately), whereas <code>low</code>, <code>high</code>, and <code>xhigh</code> inject corresponding system-level effort cues and open the assistant turn with <code>248068</code> (<code>&lt;think&gt;</code>). Because an autoregressive model computes <code>P(y<sub>t</sub> | prefix, y<sub>&lt;t</sub>)</code>, changing those prefix tokens shifts the entire conditional trajectory over reasoning length and verification depth using the exact same checkpoint weights.</p>
+<p>The chat format also tells the model how much reasoning to generate. The four settings are <code>off</code>, <code>low</code>, <code>high</code> and <code>xhigh</code>. In reasoning mode the assistant prefix opens a thinking span with <code>&lt;think&gt;</code> (ID 248068). Changing the prefix can change the continuation with the same weights. A setting does not prescribe an exact number of tokens.</p>
 
 <h2 id="bpe">Reconstruct a real token</h2>
 <p>Qwen4 inherits Qwen3.5’s byte-pair encoding (BPE) vocabulary. A regular expression first splits ordinary text into pieces. Inside each piece, start with UTF-8 bytes. At each step, inspect adjacent pairs and join the eligible pair whose concatenation has the lowest learned rank. Stop when no join is available. Training established the ranks by learning common byte combinations. Encoding uses a fixed table, so repeating a phrase in your prompt cannot teach the tokenizer a new merge.</p>
@@ -78,6 +79,7 @@
 </script>
 <p>Remove the space and <code>Python</code> has ID 29292. A text editor can show nearly identical words while the model sees different rows. Conversely, a single Unicode character may span several tokens. To reconstruct text, concatenate the byte strings before decoding UTF-8.</p>
 
+<details class="extra"><summary>How vocabulary design affects cost and coverage</summary>
 <h3 id="bpe-theory">Why byte-level BPE &amp; regex pre-tokenization?</h3>
 <p>Every design choice in Qwen4’s tokenizer addresses a specific failure mode of naive word-level or character-level tokenization:</p>
 <ul>
@@ -86,6 +88,7 @@
 <li><strong>Training vs. inference algorithms.</strong> During offline tokenizer training, the learner scans a massive corpus, counts all adjacent pair frequencies inside pre-tokens, merges the highest-frequency pair into the next rank, and repeats until <code>V<sub>base</sub> = 248,044</code> ordinary IDs are formed. At inference, the merge rank table is frozen: scanning all pairs on every merge takes <code>O(n²)</code> on a chunk of <code>n</code> bytes, whereas maintaining a min-heap (priority queue) over doubly-linked symbols performs rank-ordered merging in <code>O(n log n)</code> time.</li>
 <li><strong>The vocabulary-size tradeoff (<code>V = 248,320</code>).</strong> Expanding the vocabulary from older 32k–64k tables to 248,320 sharply improves compression (lower <em>fertility</em>, i.e., fewer tokens per word) across English, CJK scripts, multilingual text, and source code—directly shortening sequence length <code>L</code> and cutting both prefill attention pairs and autoregressive decode steps. The price is parameter and compute overhead at the two ends of the network: <code>2 × 248,320 × 2,048 = 1.017B</code> parameters across the untied input and output tables, plus a 248,320-way softmax projection on every generated token.</li>
 </ul>
+</details>
 
 <h2 id="lookup">From an address to a vector</h2>
 <p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/tokenization_qwen4.py">tokenizer</a> allocates 248,044 ordinary IDs and 276 special or reserved slots. Treat the ID as a row address in a learned matrix E. The numerical distance between addresses carries no semantic meaning.</p>
@@ -107,15 +110,18 @@
 </svg>
 <figcaption>A gather operation gives the same result as multiplying a one-hot matrix by E, without materializing 248,320 columns of mostly zeros.</figcaption>
 </figure>
+<p>A batch groups examples for processing together. Padding fills shorter examples to the same length. A mask marks which positions count. In the shapes below, B counts examples and L counts positions per example.</p>
 <p>For batch size B and padded length L the output shape is [B, L, 2048]. The table alone holds 508,559,360 parameters. At two bytes per parameter that is exactly 970 MiB. The language model’s output projection has separate weights, so learning to recognize a token and learning to emit it can change independently.</p>
 <p>The same ID starts with the same embedding in “Python function” and “Python habitat” given identical leading spacing. With causal processing, the representation at that token cannot yet see either following word. It is the later rows that can combine both clues.</p>
 
+<details class="extra"><summary>Why the input and output tables learn differently</summary>
 <h3 id="embedding-geometry">Embedding geometry, sparse gradients &amp; untied weights</h3>
 <p>Treating token ID <code>id ∈ {0, …, V − 1}</code> as a one-hot basis vector <code>e<sub>id</sub> ∈ {0, 1}<sup>V</sup></code> makes the lookup algebraically identical to matrix multiplication, while avoiding <code>V − 1</code> multiplications by zero:</p>
 <div class="equation">X[b,t,:] = e<sub>id</sub><sup>⊤</sup> E = E[id,:] &nbsp; · &nbsp; Gather: O(D) vs. Dense matmul: O(VD)</div>
 <p>That structural asymmetry carries directly into backpropagation. Under cross-entropy loss <code>ℒ = −log p<sub>y</sub></code> against target ID <code>y</code> with final hidden vector <code>h ∈ ℝ<sup>2048</sup></code> and output projection <code>U ∈ ℝ<sup>V×2048</sup></code>:</p>
 <div class="equation">∂ℒ / ∂E[j,:] = Σ<sub>(b,t): ID[b,t]=j</sub> g<sub>b,t</sub><sup>⊤</sup> &nbsp; (sparse) &nbsp; | &nbsp; ∂ℒ / ∂U[j,:] = (p<sub>j</sub> − 𝟙[j = y]) h<sup>⊤</sup> &nbsp; (dense ∀ j)</div>
 <p>Only the small subset of rows <code>j</code> appearing in a training batch receives a non-zero gradient in input table <code>E</code>. By contrast, <em>every</em> row of output matrix <code>U</code> receives a dense gradient at every step: the target row moves toward <code>h</code> while all 248,319 non-target rows are pushed slightly away. Qwen4 sets <code>tie_word_embeddings: false</code> because forcing <code>E = U</code> creates geometric tension: input embeddings benefit when semantically or morphologically related tokens cluster closely, whereas output unembeddings must separate frequent function words from rare tokens that continuously absorb negative softmax pressure. Keeping <code>E</code> and <code>U</code> untied costs an extra 508.6M parameters (970 MiB in BF16) but lets input recognition and output emission specialize independently.</p>
+</details>
 
 <figure>
 <svg viewBox="0 0 600 185" role="img" aria-label="Full multimodal input pipeline forking a raw chat message into four synchronized tensors: token embeddings X, raw token IDs for Layer 2 PLE, padding mask and 3D M-RoPE coordinates for QSA, and vision features scattered into placeholder slots.">

@@ -12,7 +12,9 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
    const {links,warnings,figures}=await page.evaluate(()=>{
     const warnings=[]
     if(document.documentElement.scrollWidth>innerWidth)warnings.push('page overflow')
-    for(const el of document.querySelectorAll('main input')){
+    for(const section of document.querySelectorAll('details')) section.open=true
+    if(document.documentElement.scrollWidth>innerWidth)warnings.push('expanded page overflow')
+    for(const el of document.querySelectorAll('main input[type=range],main input[type=number]')){
      el.value=el.max
      el.dispatchEvent(new Event('input',{bubbles:true}))
     }
@@ -32,7 +34,23 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
     if(!fs.existsSync(target)||id&&!fs.readFileSync(target,'utf8').includes('id="'+id+'"'))warnings.push(url)
    }
    if(warnings.length)errors.push([f,warnings])
-   if(f==='inference.html')assert.match(await page.innerText('#storage'),/20.684/)
+   if(f==='inference.html'){
+    assert.match(await page.innerText('#storage'),/20.684/)
+    assert.match(await page.innerText('#storage-quant'),/5.996/)
+   }
+   if(f==='primer.html'){
+    assert.equal(await page.innerText('#rprob'),'88.1%')
+    await page.selectOption('#clue','-3')
+    assert.equal(await page.innerText('#rprob'),'11.9%')
+    await page.check('#blind')
+    assert.equal(await page.innerText('#rprob'),'50.0%')
+    await page.selectOption('#clue','3')
+    assert.equal(await page.innerText('#rprob'),'50.0%')
+    await page.click('#search')
+    await page.fill('#query','spectral stability')
+    await page.click('#results a[href="delta.html#delta-stability"]')
+    await page.waitForSelector('details[open] #delta-stability')
+   }
    if(f==='output.html'){
     await page.locator('#k').focus();await page.keyboard.press('Home');await page.click('#draw')
     assert.match(await page.innerText('#choice'),/Jun/)

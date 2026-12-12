@@ -1,8 +1,10 @@
 # Inside Qwen4
 
-Open [index.html](index.html) directly. The 11 pages, diagrams, search and teaching experiments work offline. External research and implementation links need internet access. No model weights are included.
+Open [index.html](index.html) directly. The 12 pages, diagrams, search and teaching experiments work offline. External research and implementation links need internet access. No model weights are included.
 
 The scope is the publicly documented Qwen4-35B-A3B checkpoint, reviewed December 11, 2026. See [Model reference](reference.html) for the source trail, counting conventions and a worked request.
+
+Start with [One prediction](primer.html) for a worked introduction. Expand the technical sections for derivations and implementation details.
 
 ## Editing
 
@@ -14,4 +16,4 @@ With Playwright for Node and its Chromium browser available, run `node check.cjs
 
 ## Static hosting
 
-Copy the eleven root HTML files, guide.css, guide.js, search.js and mark.svg into one directory. Paths are relative. The accompanying zip contains only these runtime files.
+Copy the twelve root HTML files, guide.css, guide.js, search.js and mark.svg into one directory. Paths are relative. Run `python build.py --zip` to regenerate the archive with only these runtime files.

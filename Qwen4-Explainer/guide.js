@@ -35,3 +35,16 @@ for(const svg of document.querySelectorAll('.lesson figure>svg')){
  wrap.after(zoom)
 }
 
+
+// Anchors from search and other chapters can land inside technical sections.
+function revealSection(){
+ const target=document.getElementById(location.hash.slice(1))
+ if(!target)return
+ let changed=false
+ for(let el=target.parentElement;el;el=el.parentElement){
+  if(el.matches('details:not([open])')){el.open=true;changed=true}
+ }
+ if(changed)target.scrollIntoView()
+}
+window.addEventListener('hashchange',revealSection)
+revealSection()

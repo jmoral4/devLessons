@@ -1,6 +1,6 @@
 <div class="hero"><div><div class="eyebrow">Architecture guide</div><h1>Inside <span>Qwen4</span></h1>
-<p class="lead">Follow a token through Qwen4-35B-A3B, from its first embedding to the next word. Explore how the model handles a million tokens and chooses which experts to use.</p>
-<div class="actions"><a class="primary" href="tokens.html">Start reading <span>→</span></a><a href="#layers">Explore layers <span>↓</span></a></div></div><svg viewBox="0 0 490 410" class="art" role="img" aria-label="Exploded schematic of a decoder group. Three green DeltaNet layers and one orange sparse attention layer feed the next group.">
+<p class="lead">How does a language model pick its next token? Start with two words, then follow Qwen4-35B-A3B as it searches a million tokens for a single name.</p>
+<div class="actions"><a class="primary" href="primer.html">Start with one prediction <span>→</span></a><a href="#layers">Explore layers <span>↓</span></a></div></div><svg viewBox="0 0 490 410" class="art" role="img" aria-label="Exploded schematic of a decoder group. Three green DeltaNet layers and one orange sparse attention layer feed the next group.">
 <defs><pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r=".95" fill="#b9d3cf"/></pattern>
 <radialGradient id="fade"><stop offset=".72" stop-color="white"/><stop offset="1" stop-color="black"/></radialGradient><mask id="mask"><ellipse cx="250" cy="205" rx="248" ry="205" fill="url(#fade)"/></mask>
 <linearGradient id="sea" x2="1" y2=".4"><stop stop-color="#dafff4"/><stop offset="1" stop-color="#50ceae"/></linearGradient>
@@ -14,6 +14,7 @@
 <g fill="none" stroke="#197b71" stroke-width="1.2"><path d="M-122 232h-33l-24-24h-35M120 154h34l23-23h42M-120 312h-38l-22 22h-41"/><g fill="#087c73"><circle cx="-122" cy="232" r="3"/><circle cx="120" cy="154" r="3"/><circle cx="-120" cy="312" r="3"/></g></g>
 <g font-family="Consolas,monospace" font-size="14" fill="#205b56"><text x="-214" y="198">GDN × 3</text><text x="186" y="122">QSA</text><text x="-221" y="354">× 10</text></g></g></svg></div>
 <div class="stats"><div><b>35B</b>Main parameters</div><div><b>~3B</b>Active per token</div><div><b>40</b>Decoder layers</div><div><b>1M</b>Context tokens</div></div>
+<p>A decoder is the stack of layers that turns the prefix into a prediction. Each layer gathers context and then transforms each position. Try layers 2 and 4 to see what changes.</p>
 <h2 id="layers">Inside the decoder</h2><p class="muted">Select a layer to trace its operations. Each group of four repeats the same pattern.</p>
 <section class="explorer"><div class="legend"><span>Gated DeltaNet · 30 layers</span><span>Sparse attention · 10 layers</span></div>
 <div class="strips"><div><button aria-label="Layer 1" title="Layer 1"></button><button aria-label="Layer 2" title="Layer 2"></button><button aria-label="Layer 3" title="Layer 3"></button><button aria-label="Layer 4" title="Layer 4"></button></div><div><button aria-label="Layer 5" title="Layer 5"></button><button aria-label="Layer 6" title="Layer 6"></button><button aria-label="Layer 7" title="Layer 7"></button><button aria-label="Layer 8" title="Layer 8"></button></div><div><button aria-label="Layer 9" title="Layer 9"></button><button aria-label="Layer 10" title="Layer 10"></button><button aria-label="Layer 11" title="Layer 11"></button><button aria-label="Layer 12" title="Layer 12"></button></div><div><button aria-label="Layer 13" title="Layer 13"></button><button aria-label="Layer 14" title="Layer 14"></button><button aria-label="Layer 15" title="Layer 15"></button><button aria-label="Layer 16" title="Layer 16"></button></div><div><button aria-label="Layer 17" title="Layer 17"></button><button aria-label="Layer 18" title="Layer 18"></button><button aria-label="Layer 19" title="Layer 19"></button><button aria-label="Layer 20" title="Layer 20"></button></div><div><button aria-label="Layer 21" title="Layer 21"></button><button aria-label="Layer 22" title="Layer 22"></button><button aria-label="Layer 23" title="Layer 23"></button><button aria-label="Layer 24" title="Layer 24"></button></div><div><button aria-label="Layer 25" title="Layer 25"></button><button aria-label="Layer 26" title="Layer 26"></button><button aria-label="Layer 27" title="Layer 27"></button><button aria-label="Layer 28" title="Layer 28"></button></div><div><button aria-label="Layer 29" title="Layer 29"></button><button aria-label="Layer 30" title="Layer 30"></button><button aria-label="Layer 31" title="Layer 31"></button><button aria-label="Layer 32" title="Layer 32"></button></div><div><button aria-label="Layer 33" title="Layer 33"></button><button aria-label="Layer 34" title="Layer 34"></button><button aria-label="Layer 35" title="Layer 35"></button><button aria-label="Layer 36" title="Layer 36"></button></div><div><button aria-label="Layer 37" title="Layer 37"></button><button aria-label="Layer 38" title="Layer 38"></button><button aria-label="Layer 39" title="Layer 39"></button><button aria-label="Layer 40" title="Layer 40"></button></div></div>
@@ -36,9 +37,13 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <p>A conventional Transformer can look back at every earlier position in every attention layer. For a million tokens, that means roughly half a trillion causal position pairs <em>per head per layer</em> during prompt processing. Qwen4 divides the work between two mechanisms.</p>
 <ul><li><strong>Compress the past.</strong> Gated DeltaNet (GDN) repeatedly revises a fixed-size matrix. It can carry the topic forward cheaply, but later updates can interfere with the name.</li><li><strong>Retrieve the evidence.</strong> Qwen Sparse Attention (QSA) scores groups of keys and reads individual tokens in the winning groups. It can recover the spelling if the right group survives selection.</li></ul>
 <p>Two other decisions happen on different axes. Four gated residual streams decide how information travels through <em>depth</em>. A mixture of experts (MoE) decides which parameters transform each <em>position</em>. Layer 2 also looks up short token sequences, giving common local patterns a direct route into the computation.</p>
-
-<h2 id="macro-architecture">End-to-end architecture at a glance</h2>
-<p>Every request—text-only or multimodal—converges into a single causal sequence of 2,048-dimensional vectors before replicating across four parallel residual streams. Ten identical quartets of three recurrent Gated DeltaNet layers plus one Qwen Sparse Attention layer transform that tensor, with a one-time hashed n-gram injection at Layer 2 and an optional single-layer Multi-Token Prediction (MTP) drafter branching off the final hidden state.</p>
+<h2 id="lineage">Where the ideas came from</h2>
+<p>The <a href="https://arxiv.org/abs/1706.03762">original Transformer</a> used an encoder to read a source sentence and a decoder to write a translation. The decoder could attend to earlier output words and separately consult the encoder. Qwen4 puts text and encoded image features in one sequence. Its language decoder can read both through the same causal path.</p>
+<p><a href="https://arxiv.org/abs/2412.06464">Gated DeltaNet</a> brought together two ways to revise a memory, fading old entries and correcting a particular association. <a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a> explored narrow routed experts alongside shared ones. <a href="https://arxiv.org/abs/2601.07372">Engram</a> explored looking up short token sequences by hash. Each tackles a different cost, respectively storing history, running weights and reconstructing familiar phrases.</p>
+<p><strong>What is distinctive here?</strong> The <a href="https://github.com/QwenLM/Qwen4">Qwen team</a> describes Qwen3.8-Flash-Next as a preview of the hybrid attention, gated residuals and n-gram design. In <a href="https://huggingface.co/blog/qwen4">this open Qwen4 model</a>, Qwen Sparse Attention first ranks four-token groups, then reads individual positions. Four streams share one computation at each sublayer, and just the second layer adds phrase lookups. The combination lets the model spend different amounts of work on different kinds of memory.</p>
+<p>For a first pass, follow <a href="primer.html">one prediction</a> and continue through the chapters. Expand the technical sections when you want to check the math or implementation.</p>
+<p>Text and image inputs meet as rows of 2,048 numbers. Follow the diagram down through ten groups of four layers. The groups repeat a pattern but learn separate weights. The side branch at the end can propose extra tokens for the main model to check.</p>
+<p>Every request—text-only or multimodal—converges into a single causal sequence of 2,048-dimensional vectors before replicating across four parallel residual streams. Ten groups with the same layout but separate weights, each containing of three recurrent Gated DeltaNet layers plus one Qwen Sparse Attention layer, transform that tensor, with a one-time hashed n-gram injection at Layer 2 and an optional single-layer Multi-Token Prediction (MTP) drafter branching off the final hidden state.</p>
 <figure>
 <svg viewBox="0 0 600 410" role="img" aria-label="End-to-end macro architecture of Qwen4-35B-A3B showing parallel text and vision encoders, multimodal fusion with 3D M-RoPE, 4-stream replication, the 40-layer hybrid GDN and QSA decoder with Layer 2 PLE side-injection, untied LM head, and optional MTP draft layer.">
  <defs>
@@ -119,8 +124,9 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <figcaption>Complete logical data path of Qwen4-35B-A3B. Dashed coral arrows mark side-branches: raw integer token IDs bypass Layer 1 to drive Layer 2’s hashed n-gram lookup, and the optional Multi-Token Prediction (MTP) layer branches off the final streams for speculative decoding.</figcaption>
 </figure>
 
+<details class="extra"><summary>Compare the architecture with a dense decoder</summary>
 <h2 id="vs-transformer">Standard Transformer vs. Qwen4-35B-A3B</h2>
-<p>A decoder-only Transformer repeats the same two blocks—causal self-attention and a dense feed-forward network—on a single residual stream. Qwen4-35B-A3B replaces or augments every axis of that template to decouple long-context memory, parametric capacity, and per-token compute.</p>
+<p>Use a modern dense decoder as the baseline. Dense attention reads every allowed row. A dense feed-forward network runs the same weights for each row. Exact choices vary by model.</p>
 <div class="wide">
 <table>
 <thead><tr><th>Architectural axis</th><th>Standard dense Transformer</th><th>Qwen4-35B-A3B</th></tr></thead>
@@ -130,15 +136,17 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <tr><td><strong>Context memory growth</strong></td><td>Linear <code>O(L · n<sub>layers</sub>)</code> KV cache across all layers</td><td>Fixed <code>32 × 128 × 128</code> state in 30 GDN layers; KV cache stored only on the 10 QSA layers</td></tr>
 <tr><td><strong>Positional encoding</strong></td><td>1D RoPE across full head width in every attention layer</td><td>3D <a href="vision.html#fusion">M-RoPE</a> <code>(T, H, W)</code> on 64 of 256 head dims in QSA; no explicit RoPE in GDN</td></tr>
 <tr><td><strong>Feed-forward / FFN</strong></td><td>Dense SwiGLU or GELU MLP activating 100% of FFN weights</td><td>Fine-grained <a href="experts.html">MoE</a>: top-8 of 256 routed + 1 shared SwiGLU expert (<code>d<sub>ff</sub> = 512</code>, ~3.5% active)</td></tr>
-<tr><td><strong>Static parametric memory</strong></td><td>None; local n-gram &amp; lexical facts compete for FFN capacity</td><td>Layer 2 <a href="ple.html">PLE N-gram table</a> (20.48B offloaded params, 16 prime hash heads + gated dilated conv)</td></tr>
+<tr><td>Phrase lookup</td><td>Token embeddings with no separate phrase table</td><td>Layer 2 adds a <a href="ple.html">hashed n-gram table</a> that can reside in host memory.</td></tr>
 <tr><td><strong>KV cache precision</strong></td><td>BF16/FP16 or post-training quantized KV</td><td>QAT <a href="inference.html#memory">NVFP4</a> main KV cache + FP8 block-indexer keys on the 10 QSA layers</td></tr>
-<tr><td><strong>Decoding</strong></td><td>Strictly 1 token per forward pass</td><td>Native <a href="inference.html#mtp">Multi-Token Prediction (MTP)</a> auxiliary QSA + MoE draft layer for speculative verification</td></tr>
+<tr><td>Decoding</td><td>One next-token prediction per step in the basic loop</td><td>An optional <a href="inference.html#mtp">multi-token prediction module</a> drafts a continuation for verification.</td></tr>
 </tbody>
 </table>
 </div>
+</details>
 
+<details class="extra"><summary>Work through scaling and parameter counts</summary>
 <h2 id="complexity">Asymptotic complexity &amp; parameter regimes</h2>
-<p>In a 1M-token prompt, asymptotic scaling determines which sublayers dominate runtime and VRAM. The table below summarizes per-layer, per-token asymptotic cost for a prefix of length <code>L</code> (with <code>D = 2,048</code>, QSA block size <code>b = 4</code>, and active block budget <code>K = 512</code>, i.e., <code>2,048</code> selected keys).</p>
+<p>Hold all dimensions fixed and vary prefix length <em>L</em>. Big O describes how work grows, even when hardware speeds differ. FLOPs count floating-point operations. These leading terms cover sequence mixing or expert work, excluding fixed projections and sorting overhead. D is model width. Head counts use H or n and widths use d. KV means keys and values. Multiply average work per prompt token by prompt length for the total.</p>
 <div class="wide">
 <table>
 <thead><tr><th>Sublayer</th><th>Prefill FLOPs / token</th><th>Decode FLOPs / token</th><th>Persistent state / layer</th></tr></thead>
@@ -146,9 +154,9 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <tr><td><strong>Dense Softmax Attn</strong> (baseline)</td><td><code>O(L · D)</code></td><td><code>O(L · D)</code></td><td><code>O(L · n<sub>kv</sub> d<sub>h</sub>)</code> — grows with <code>L</code></td></tr>
 <tr><td><strong>Gated DeltaNet</strong> (30 layers)</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> chunk-parallel</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> constant</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> fixed (<code>32 × 128 × 128</code>)</td></tr>
 <tr><td><strong>QSA Indexer</strong> (10 layers)</td><td><code>O((L/4) · d<sub>idx</sub>)</code></td><td><code>O((L/4) · d<sub>idx</sub>)</code> (4Q×1K, FP8)</td><td><code>O((L/4) · d<sub>idx</sub>)</code> (1 key / 4 tokens)</td></tr>
-<tr><td><strong>QSA Main Attn</strong> (10 layers)</td><td><code>O(min(L, 2048) · D)</code></td><td><code>O(min(L, 2048) · D)</code> capped</td><td><code>O(L · 2 · 256)</code> (NVFP4 KV cache)</td></tr>
+<tr><td><strong>QSA Main Attn</strong> (10 layers)</td><td><code>O(min(L, 2051) · D)</code></td><td><code>O(min(L, 2051) · D)</code> capped</td><td><code>O(L · 2 · 256)</code> (NVFP4 KV cache)</td></tr>
 <tr><td><strong>MoE FFN</strong> (40 layers, 8+1 / 257)</td><td><code>O(9 · D · 512)</code></td><td><code>O(9 · D · 512)</code> constant</td><td><code>O(1)</code> (stateless)</td></tr>
-<tr><td><strong>PLE Lookup</strong> (Layer 2 only)</td><td><code>O(D)</code> hash + conv/gate</td><td><code>O(D)</code> + 4 KiB gather</td><td><code>O(9 · 4D)</code> (2 IDs + 9-step conv cache)</td></tr>
+<tr><td><strong>PLE Lookup</strong> (Layer 2 only)</td><td><code>O(D²)</code> with projections</td><td><code>O(D²)</code> + 4 KiB gather</td><td><code>O(9 · 4D)</code> (2 IDs + 9-step conv cache)</td></tr>
 </tbody>
 </table>
 </div>
@@ -156,8 +164,8 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <div class="grid2">
  <div class="card">
   <span class="badge">Storage footprint</span>
-  <h3>~56.8B–58B total on disk</h3>
-  <p>The released <strong>35.04B</strong> main language model (32.34B experts + 1.02B untied embeddings + ~1.68B mixers, gates, routers, and norms) ships alongside the <strong>20.48B</strong> offloaded Layer 2 PLE n-gram table (often hosted in CPU RAM), the <strong>0.45B</strong> (446.6M) vision tower, and the optional MTP draft module (~0.8B–2B depending on whether the draft head is counted independently, as in the model card’s ~2B figure).</p>
+  <h3>What does 35B include?</h3>
+  <p>The main language model has about 35.04 billion parameters. Adding the phrase table (20.48B) and vision encoder (0.45B) gives about 56B before drafting. The model card lists roughly 2B more for multi-token prediction. Disk size depends on how each number is stored.</p>
  </div>
  <div class="card">
   <span class="badge novel">Per-token compute</span>
@@ -165,6 +173,7 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
   <p>Excluding the vision encoder (idle during text decode), one decoded token activates <strong>~2.81B</strong> non-embedding decoder parameters (1.13B active experts across 40 layers + ~1.68B mixers, residual gates, routers, and norms). Including the dense untied LM head (<code>+0.51B</code>) gives <strong>~3.32B</strong>. Also counting the input embedding matrix (<code>+0.51B</code>, though only one row of 2,048 weights is gathered) yields <strong>~3.83B</strong>—matching the Hugging Face overview’s ~3.8B quote. See the <a href="reference.html#parameters">parameter accounting ledger</a> for component-level formulas.</p>
  </div>
 </div>
+</details>
 
-<h2 id="path">How to read this guide</h2><p>Start with <a href="tokens.html">the text path</a> and <a href="vision.html">the parallel vision path</a>. They meet at a sequence of 2,048-dimensional vectors. Chapters 3–7 open up the decoder. Chapters 8–9 connect its output to learning, sampling and serving. The <a href="reference.html">reference</a> collects tensor shapes, parameter accounting and sources.</p>
+<h2 id="path">How to read this guide</h2><p>Start with <a href="primer.html">one prediction</a>, then follow <a href="tokens.html">the text path</a> and <a href="vision.html">the parallel vision path</a>. They meet at a sequence of 2,048-dimensional vectors. Chapters 3–7 open up the decoder. Chapters 8–9 connect its output to learning, sampling and serving. The <a href="reference.html">reference</a> collects tensor shapes, parameter accounting and sources.</p>
 <aside>The headline figures follow the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">open checkpoint’s model card</a>. The main count excludes the roughly 20B n-gram table and 2B draft module. This guide covers the released 35B-A3B design as of December 11, 2026. Dimensions for hosted variants such as Max may differ.</aside></article>

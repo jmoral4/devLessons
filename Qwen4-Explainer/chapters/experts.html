@@ -1,5 +1,6 @@
 <p class="lead">Attention decides which other positions can inform this one. The mixture of experts decides which learned transformations to apply to the resulting vector. At each layer, eight of 256 routed networks join one shared network.</p>
 <h2 id="router">A separate decision for each token</h2>
+<p>An expert is a small neural network within a layer. The router is a learned function that picks networks for one row. It sees a vector that already includes context, so “bank” can take a different route after “river” than after “central”. Expert numbers carry no assigned subject labels.</p>
 <p>After the token mixer writes back, the second <a href="streams.html">gated residual read</a> produces a fresh 2,048-dimensional vector <em>x</em>. A bias-free 256 × 2,048 router scores it against one row per expert. These scores are called logits. Exponentiating and normalizing them gives positive probabilities summing to one.</p>
 <div class="equation">z = W<sub>router</sub> x &nbsp; · &nbsp; pᵢ = exp(zᵢ) / Σⱼ exp(zⱼ)<br>S = indices of the eight largest pᵢ<br>αᵢ = pᵢ / Σⱼ∈S pⱼ &nbsp; for i ∈ S</div>
 <p>The reference router uses float32 softmax, selects eight entries and, with <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/configuration_qwen4_moe.py#L157">top-k normalization enabled</a>, redistributes all routed mass among the winners. This is mathematically equivalent to a softmax over the selected logits. The same token ID can pick different experts in different contexts because the router sees <em>x</em>.</p>
@@ -16,13 +17,15 @@
 <figcaption>The shared path has its own learned scalar gate. It runs on every token and sits outside the router’s probability budget.</figcaption>
 </figure>
 <div class="equation">y = Σᵢ∈S αᵢ Eᵢ(x) + σ(w · x) E<sub>shared</sub>(x)</div>
+<details class="extra"><summary>Why split the work among so many experts?</summary>
 <h3 id="fine-grained"><span class="badge novel">Qwen4 Design</span> Why 256 fine-grained experts + 1 shared expert?</h3>
+<p><a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a> explored splitting large experts into narrower ones and keeping a shared path. Imagine eight input rows. Each row gets its own selection, even if all eight happen to choose the same networks.</p>
 <p>Early sparse language models partitioned a wide feed-forward layer into a handful of large experts (for example, 8 experts with top-2 routing). Modern fine-grained MoE architectures instead split the same parameter budget into many narrower experts and activate more of them per token. In Qwen4-35B-A3B, each layer holds <strong>256 routed experts</strong> of intermediate width 512, activates <strong>8 per token</strong>, and runs <strong>1 always-on shared expert</strong> alongside them.</p>
 <div class="equation">Coarse MoE (8 choose 2): C(8, 2) = 28 expert subsets / layer<br>Qwen4 MoE (256 choose 8): C(256, 8) ≈ 4.10 × 10¹⁴ expert subsets / layer</div>
-<p>Two structural advantages drive this choice:</p>
+<p>There are two useful ways to interpret this design.</p>
 <ul>
-<li><strong>Combinatorial specialization:</strong> With 4.10 × 10¹⁴ possible subsets per layer, a token does not have to match one monolithic “math” or “syntax” expert. Instead, the router composes eight narrow micro-specialists whose outputs linearly combine for the current context.</li>
-<li><strong>Shared-expert isolation (knowledge orthogonality):</strong> Common syntactic, punctuation, and formatting transformations are needed by almost every token. Without a shared path, many of the 256 routed experts must duplicate that common knowledge inside their own weights. Isolating it inside one always-on expert—modulated by an independent learned scalar gate <code>σ(w · x)</code>—frees the 256 routed experts to stay specialized and orthogonal.</li>
+<li><strong>Combinations.</strong> The count tells us how many different sets of eight could run. The router might use only a small fraction of them. Each chosen output has its own mixing weight.</li>
+<li><strong>Shared work.</strong> One network can learn transformations useful across many contexts. The architecture permits overlap between experts and does not force any particular division of labor.</li>
 </ul>
 <table>
 <thead><tr><th>FFN architecture (d = 2,048)</th><th>Experts (active / total)</th><th>Width per expert</th><th>Effective active width</th><th>Subsets / layer</th><th>Active / stored MoE weights (40 L)</th></tr></thead>
@@ -33,6 +36,7 @@
 </tbody>
 </table>
 <p class="math-note">Active and stored totals for Qwen4 include the 256-row router (0.52M/layer) and scalar shared gate (2,048/layer) across 40 layers. All three rows spend virtually identical FFN FLOPs per token.</p>
+</details>
 <h2 id="routing-demo">Watch an expert cross the cutoff</h2>
 <p>For a smaller example, keep two of four experts. Vary logit A around 1, where A and C compete for second place. Watch how smoothly the probabilities change and how abruptly the selected outputs can change. This demo breaks ties alphabetically.</p>
 <figure id="moe-demo">
@@ -94,7 +98,9 @@
 <h2 id="expert-accounting">Count stored and active weights separately</h2>
 <p>Each expert has 3 × 2,048 × 512 = 3,145,728 weights. Across 40 layers, storing 257 per layer costs <strong>32.34 billion</strong> weights. Evaluating nine per layer uses <strong>1.13 billion</strong> expert weights per token. These totals cover the expert matrices alone. Routers, shared gates, token mixers, residual gates, embeddings and the output head have their own costs.</p>
 <p>For a batch, group token rows by selected expert, run each required matrix multiplication, then scatter the weighted outputs back to their original positions and sum. Different tokens may collectively touch every expert. On distributed hardware, sending rows to the device holding each expert and returning results can dominate the arithmetic.</p>
+<details class="extra"><summary>How GPUs batch the selected experts</summary>
 <h2 id="moe-systems">Executing MoE on GPUs: grouped GEMMs &amp; expert parallelism</h2>
+<p>A GEMM is a general matrix multiplication. Grouping rows by expert lets a GPU reuse its weights across rows. If experts live on different GPUs, the devices must first exchange rows and later return results. This many-to-many exchange is called all-to-all communication.</p>
 <p>A naive loop over 256 experts launches hundreds of tiny matrix multiplications and starves GPU tensor cores. High-throughput serving and training engines therefore restructure MoE execution into five stages: <strong>route</strong> each token to its top-8 expert IDs, <strong>permute</strong> (sort) token hidden states into contiguous buckets by expert ID, run an <strong>All-to-All dispatch</strong> across GPUs under <em>Expert Parallelism (EP)</em> so each device holds only a shard of the 256 experts, launch a single fused <strong>Grouped GEMM</strong> kernel over all local expert buckets, and finally <strong>All-to-All combine</strong>, unpermute, and accumulate <code>Σᵢ∈S αᵢ Eᵢ(x)</code>.</p>
 <figure>
 <svg viewBox="0 0 600 228" role="img" aria-label="Five-stage MoE GPU pipeline: input tokens pass through router top-8 selection, permute and All-to-All dispatch across GPUs, batched Grouped GEMM per local expert, and All-to-All unpermute with weighted sum, while the always-on shared expert runs locally in parallel.">
@@ -137,6 +143,8 @@
 <figcaption>Logical GPU execution of one Qwen4 MoE layer under Expert Parallelism. During single-token decode (B = 1), each activated expert sees only one row, making the step strictly memory-bandwidth bound.</figcaption>
 </figure>
 <p>Notice a critical systems consequence of 256-way sparsity: for a batch of <em>B</em> tokens, each token picks 8 routed experts, so the <em>average</em> expert receives only <code>8B / 256 = B / 32</code> rows. At small batch sizes (e.g., <em>B</em> = 16), most touched experts still perform matrix-vector products rather than compute-dense matrix-matrix products. Replicating the single shared expert across GPUs lets its local computation overlap with the All-to-All network exchange.</p>
+</details>
+<details class="extra"><summary>What happens when the router favors a few experts?</summary>
 <h3 id="routing-collapse">Routing collapse &amp; load-balancing mechanisms</h3>
 <p>Training a sparse router faces an unstable positive-feedback loop called <strong>routing collapse</strong>: if a small subset of experts happens to start with slightly better predictions, the router assigns them more tokens, so they receive more gradient updates, improve faster, and capture even more traffic—leaving most of the 256 experts undertrained while creating severe GPU stragglers under Expert Parallelism.</p>
 <ul>
@@ -148,3 +156,5 @@
 <p>Let fᵢ count assignments to expert i divided by the number of valid token-layer rows. Let p̄ᵢ be its average pre-selection probability. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2196-L2256">reference auxiliary loss</a> computes <code>256 Σᵢ fᵢ p̄ᵢ</code>. Since every token chooses eight experts, <code>Σ fᵢ = 8</code>. Uniform probabilities give 8, and concentrating probability on frequently selected experts raises the penalty. The hard counts are discrete, but gradients can flow through the probabilities.</p>
 <p>With router logits requested and labels supplied, the implementation can add this term with coefficient <code>0.001</code>. That code path does not establish the complete training recipe (for example, whether bias balancing or z-loss was used during pretraining). The <a href="https://arxiv.org/abs/2101.03961">Switch Transformers paper</a> develops the related top-one case and its communication tradeoffs.</p>
 </details>
+</details>
+<p class="bridge">The experts return a vector to the streams. After the final layer, one more read turns the four streams into a single row. We can now score possible spellings of the project name.</p>

@@ -3,11 +3,14 @@
 <h2 id="residual">Why keep the old vector?</h2>
 <p>Start with a conventional pre-normalized Transformer. Let <em>x</em> be the current state and <em>F</em> a learned operation. A residual connection adds the result back to the input, giving <code>x′ = x + F(norm(x))</code>. A layer can preserve a useful feature by contributing zero to that coordinate. During training, differentiation gives an identity term in the Jacobian, so there is a direct path for gradients even through many layers.</p>
 <p>In this decoder, each position carries four of those paths. Write them as rows of <strong>H ∈ ℝ<sup>4 × 2048</sup></strong>. In memory they are packed into 8,192 channels per position. Each sublayer has two decisions to make. Which features should it read from the four rows? How much of its result should it add back to each row?</p>
+<p>Imagine a feature begins at 5 in all four copies. A sublayer proposes +2. With write multipliers 0.5, 1, 1 and 1.5, the four results become 6, 7, 7 and 8. A gate is a multiplier computed from the input. This is how identical copies can diverge even when the expensive calculation runs once.</p>
 
-<h3 id="superposition">Representation bottleneck &amp; gradient highway</h3>
-<p><span class="badge">Foundation</span><span class="badge novel">Qwen4 novelty</span> Unrolling a standard <em>L</em>-layer residual stack gives <code>H<sup>(L)</sup> = H<sup>(0)</sup> + Σ<sub>l=1</sub><sup>L</sup> F<sub>l</sub>(H<sup>(l−1)</sup>)</code>. Differentiating with respect to the initial state yields a product of shifted Jacobians:</p>
+<details class="extra"><summary>Why residual connections help during training</summary>
+<h3 id="superposition">Following gradients through the bypass</h3>
+<p>A Jacobian is the table of derivatives of each output coordinate with respect to each input coordinate. The chain rule multiplies these tables as we trace a change through successive layers.</p>
+<p>Unrolling a standard <em>L</em>-layer residual stack gives <code>H<sup>(L)</sup> = H<sup>(0)</sup> + Σ<sub>l=1</sub><sup>L</sup> F<sub>l</sub>(H<sup>(l−1)</sup>)</code>. Differentiating with respect to the initial state yields a product of shifted Jacobians:</p>
 <div class="equation">∂H<sup>(L)</sup> / ∂H<sup>(0)</sup> = ∏<sub>l=1</sub><sup>L</sup> (I + J<sub>l</sub>), &nbsp; where J<sub>l</sub> = ∂F<sub>l</sub> / ∂H<sup>(l−1)</sup></div>
-<p>Expanding that product always leaves the pure identity matrix <strong>I</strong> alongside all higher-order interaction terms, guaranteeing an unattenuated gradient highway from the output loss straight back to layer 1. Yet a single 2,048-wide stream introduces a severe <strong>representation bottleneck</strong>: all 40 decoder layers (80 sublayers) read from and write into the exact same 2,048 coordinates. Early lexical and positional signals, mid-layer syntactic and routing features, and late-layer vocabulary projections must share one crowded vector space—forcing <em>feature superposition</em> and destructive interference whenever a deep sublayer overwrites a subspace still needed downstream.</p>
+<p>The identity term carries a direct contribution to the gradient. Other terms can reinforce or cancel it. In one dimension, if F(x) = −x, the derivative of x + F(x) is zero despite the bypass. Four streams give the layer more room to retain different features, but they do not guarantee stable gradients.</p>
 <div class="grid2">
   <div class="card">
     <h4>Unconstrained Hyper-Connections</h4>
@@ -17,9 +20,10 @@
   <div class="card">
     <h4>Qwen4 Identity-Bypass Gated Residuals</h4>
     <p><code>H′ = H + a y<sup>⊤</sup></code></p>
-    <p>Fixes the stream-to-stream transition matrix strictly to the identity <code>A<sub>res</sub> = I<sub>4</sub></code>. Every stream retains an exact unit-eigenvalue gradient highway while quadrupling persistent working memory to 8,192 channels. Cross-stream communication occurs exclusively through the gated read <em>x</em> and rank-1 write <code>a y<sup>⊤</sup></code>.</p>
+    <p>The identity matrix preserves each old row up to the addition. The shared read lets streams communicate. The write adds scaled copies of one vector, so the update has rank at most one.</p>
   </div>
 </div>
+</details>
 
 <figure>
 <svg viewBox="0 0 600 308" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four horizontal residual paths send features to one gated read, run one sublayer, then receive four scaled copies of the result.">
@@ -50,6 +54,7 @@
 <p>The root mean square measures a vector’s typical magnitude. Each stream gets its own denominator. A large activation in row 1 therefore cannot shrink row 2 through the normalization denominator. For row <em>i</em>, feature <em>j</em> and width <em>d</em> = 2,048, the text mixer computes</p>
 <div class="equation">Nᵢⱼ = (1 + wᵢⱼ) Hᵢⱼ / √(10⁻⁶ + Σₖ Hᵢₖ² / d)</div>
 <p>The learned parameter <em>w</em> offsets a unit gain. This RMSNorm computes in float32, then casts back to the activation type. Unlike LayerNorm it keeps the mean. For example, [3, 4] with zero gain offsets has RMS √12.5 and becomes approximately [0.849, 1.131]. Both entries remain positive. The small constant keeps division well-defined for an all-zero stream.</p>
+<details class="extra"><summary>Compare normalization methods and weight decay</summary>
 <p>Parameterizing the scale as <code>(1 + w)</code> with <code>w</code> initialized to <code>0</code> matters directly under AdamW decoupled weight decay (<code>θ ← (1 − ηλ)θ</code>). On a conventional gain <code>γ</code> initialized at <code>1</code>, weight decay continuously pulls <code>γ → 0</code> unless normalization weights are manually exempted from decay. With <code>(1 + w)</code>, weight decay shrinks <code>w → 0</code>, nudging every channel’s gain gently back toward the neutral identity <code>1.0</code> instead of collapsing activations toward zero.</p>
 <div class="wide">
 <table>
@@ -78,8 +83,10 @@
   </tbody>
 </table>
 </div>
+</details>
 
 <h2 id="read-write">Read by feature, write by stream</h2>
+<p>Flattening simply lists all four rows end to end. The read chooses a multiplier for each individual number. The write chooses just four multipliers, one for each destination row. In the equations, ⊙ multiplies matching coordinates and σ acts on each number separately.</p>
 <p>Flatten N into a column <em>n</em>. The sigmoid σ(z) = 1/(1 + e<sup>−z</sup>) gives a gate between zero and one. SiLU(z) = z σ(z) provides a smooth nonlinearity between two projections.</p>
 <div class="equation">r = SiLU(W<sub>down</sub> n / 4) &nbsp; ∈ ℝ²⁵⁶<br>
 G = reshape(σ(W<sub>up</sub> r), 4 × 2048)<br>
@@ -287,6 +294,7 @@ H′ᵢ = Hᵢ + aᵢ y</div>
 </figure>
 <p>Count layers from one. Only layer 2 adds the <a href="ple.html">n-gram embedding branch</a> before the first read. Layers 1–3 use <a href="delta.html">Gated DeltaNet</a> and layer 4 uses <a href="qsa.html">Qwen Sparse Attention</a>. Repeat this quartet ten times, with distinct parameters. Every layer then applies a <a href="experts.html">mixture of experts</a>. After 80 read–write operations, a final mixer performs only the normalized gated read. Its 2,048 outputs per position feed the vocabulary projection.</p>
 
+<details class="extra"><summary>Count the extra weights and working memory</summary>
 <h3 id="stream-cost">Parameter &amp; activation memory accounting</h3>
 <p>Every gated residual mixer is dense—every token executes all of its weights—so exact accounting clarifies the architectural tradeoff between wider residual capacity and fixed sublayer compute:</p>
 <div class="wide">
@@ -306,4 +314,6 @@ H′ᵢ = Hᵢ + aᵢ y</div>
 </table>
 </div>
 <p>Those <strong>343.02M active parameters</strong> account for roughly 10% of the model’s ~3.3B–3.8B active parameter budget per token. Activation tensors on the residual highway widen <code>4×</code> (from <code>T × 2,048</code> to <code>T × 8,192</code>, or 16 KiB/token in BF16), while the expensive sublayers <em>F</em>—Gated DeltaNet, QSA, and the MoE experts—remain strictly at width 2,048 (<code>1×</code> FLOPs and <code>1×</code> recurrent/KV cache width).</p>
+</details>
 <aside>Compare the general <a href="https://arxiv.org/abs/2409.19606">Hyper-Connections paper</a> with the <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1357-L1433">Qwen4 gated residual and decoder code</a>. In this implementation, the bypass itself is an identity. Cross-stream interaction occurs through the gates and shared block.</aside>
+<p class="bridge">Return to the meeting transcript. The streams can carry the project name through layers once it has reached the current position. How can a layer recognize a familiar phrase from the IDs themselves?</p>

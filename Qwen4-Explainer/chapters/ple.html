@@ -1,10 +1,11 @@
 <p class="lead">In “New York City” and “Mexico City,” the last word is identical. Its neighbors give it a different meaning. Qwen4 can retrieve learned features for short token sequences directly, before asking deeper layers to reconstruct those patterns.</p>
 <h2 id="lookup">A second use for the token IDs</h2>
+<p>An <strong>n-gram</strong> is a run of n consecutive tokens. If each word is one token, “New York City” ends with the bigram “York City” and the trigram “New York City”. The real lookup uses IDs, so spaces and subword splits matter.</p>
 <p>Per-layer n-gram embedding (PLE) uses the original integer IDs alongside the evolving residual vectors. Despite its name, <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">this checkpoint</a> sets <code>ple_layer_ids</code> to <code>[2]</code>. The second layer alone adds this branch, before its Gated DeltaNet sublayer. A bigram uses the previous and current IDs. A trigram reaches back one position further. Word boundaries need not match token boundaries.</p>
 
 <h3 id="ple-motivation">Decoupling static memory from neural compute</h3>
-<p><span class="badge">Foundation</span><span class="badge novel">Qwen4 novelty</span> Standard dense Transformers spend substantial early-layer attention and MLP capacity memorizing static, position-local lexical patterns: multi-token entity names (“New York City”, “Mexico City”), fixed phrases, and boilerplate syntax (<code>import numpy as np</code>). Reconstructing those patterns through matrix multiplications burns neural FLOPs on what is functionally a dictionary lookup.</p>
-<p>PLE follows the conditional-memory insight formalized in the <a href="https://arxiv.org/abs/2601.07372">Engram architecture</a>: offload static n-gram memorization into an <strong>O(1)</strong> deterministic hash table so that <a href="delta.html">Gated DeltaNet</a>, <a href="qsa.html">QSA</a>, and the <a href="experts.html">MoE experts</a> can devote their active parameters to compositional reasoning, contextual disambiguation, and long-range retrieval. Placing PLE at layer 2 lets layer 1 build an initial contextual state first, so the layer-2 gate can decide how much of the retrieved lexical memory actually fits the surrounding context.</p>
+<p>Suppose “York City” appears in two unrelated articles. A learned table can provide the same starting features for both occurrences. These features are vectors learned from examples. They do not contain a text definition or a record of either article.</p>
+<p>The <a href="https://arxiv.org/abs/2601.07372">Engram paper</a> explores this kind of conditional memory. Qwen4 uses the IDs to choose rows and the output of layer 1 to control how much of each lookup to use. That separation makes the addresses predictable before decoding reaches layer 2.</p>
 
 <figure>
 <svg viewBox="0 0 600 260" role="img" aria-label="Three IDs feed bigram and trigram hashes. Each yields eight 128-wide vectors and all sixteen concatenate to width 2048.">
@@ -17,6 +18,7 @@
 <figcaption>Each green bar is one learned row. Reordering the IDs usually changes the addresses because each position uses a different multiplier.</figcaption>
 </figure>
 <h2 id="hash">How can a finite table cover so many phrases?</h2>
+<p>A hash function turns a sequence into a table address. For example, reducing 17 and 22 modulo 5 gives the same remainder, 2. That shared address is a collision. Modulo 7 the remainders are 3 and 1, so a second table can still distinguish them.</p>
 <p>There are 248,320³ possible triples, over 15 quadrillion. Instead of allocating a unique row per triple, hash each tuple into several smaller address spaces. For current ID <em>c</em>, preceding ID <em>b</em> and older ID <em>a</em>, multiply by fixed odd integers and combine the products with bitwise exclusive OR.</p>
 <div class="equation">h₂ = (c × m₀) XOR (b × m₁)<br>h₃ = h₂ XOR (a × m₂)<br>rowⱼ = offsetⱼ + (hₙ mod primeⱼ)</div>
 <p>The eight heads of one order share a mixed integer but have different prime table sizes. Each offset is the sum of preceding sizes. Collisions in one head force some features to be shared. Other heads can still distinguish the tuples unless their mixed integers already coincide. Gradients change the retrieved vectors while the addresses stay fixed.</p>
@@ -42,13 +44,15 @@
 </script>
 <p>The demo uses the <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/configuration_qwen4_moe.py#L150">reference default seed of 1234</a> and 64-bit integer arithmetic. SplitMix64 supplies position multipliers for PLE index zero. Each of 16 heads gets a successive prime starting at 10,000,019. Padding their combined row count to a multiple of 512 yields <strong>160,003,584 × 128 = 20,480,458,752 parameters</strong>. At two bytes each, the table occupies about 38.15 GiB. A position reads only 16 × 128 × 2 = 4,096 bytes of row data, excluding transfer overhead.</p>
 
+<details class="extra"><summary>When can different phrases share rows?</summary>
 <h3 id="ple-collision">Multi-head prime hashing &amp; collision math</h3>
-<p>Two number-theoretic choices make this lookup table both order-sensitive and practically collision-proof:</p>
+<p>There are two places where information can be lost, first while mixing IDs into one integer and then while reducing it to a row number.</p>
 <ul>
-  <li><strong>Bijective odd multipliers &amp; order sensitivity:</strong> Every odd 64-bit integer <em>m</em> is coprime to 2<sup>64</sup>, so <code>x ↦ (x · m) mod 2<sup>64</sup></code> is an exact bijection on 64-bit words—preserving all bits of each token ID before XOR mixing. Giving positions <em>t</em>, <em>t − 1</em>, and <em>t − 2</em> distinct odd SplitMix64 constants <code>m₀, m₁, m₂</code> breaks symmetry so <code>(a, b) ≠ (b, a)</code>: swapping two words produces a completely different address tuple.</li>
-  <li><strong>Chinese Remainder Theorem across 8 primes:</strong> Each head <em>j</em> reduces <code>h<sub>n</sub></code> modulo a distinct prime <code>p<sub>j</sub> ≥ 10,000,019</code>, giving a single-head collision rate of roughly <code>1 / p<sub>j</sub> ≈ 10<sup>−7</sup></code>. Because all eight primes of an order are pairwise coprime, the Chinese Remainder Theorem guarantees that two distinct 64-bit hashes <code>h<sub>n</sub> ≠ h′<sub>n</sub></code> can collide simultaneously in all 8 heads only if their difference is divisible by <code>∏<sub>j=1</sub><sup>8</sup> p<sub>j</sub> &gt; 10<sup>56</sup></code>—far larger than the <code>2<sup>64</sup> ≈ 1.84 × 10<sup>19</sup></code> range of <code>h<sub>n</sub></code> itself! A simultaneous 8-head modular collision is therefore impossible once <code>h<sub>n</sub> ≠ h′<sub>n</sub></code> (leaving only a 64-bit XOR pre-collision at probability <code>2<sup>−64</sup> ≈ 5.4 × 10<sup>−20</sup></code>).</li>
-  <li><strong>Graceful partial collisions:</strong> Even when two rare phrases happen to collide in one head, that head contributes only <code>128 / 2,048 = 6.25%</code> of the concatenated vector <code>e<sub>ple</sub></code>. The other 15 heads remain uncorrupted, and downstream context gating can suppress spurious features.</li>
+<li>Multiplying by an odd constant modulo 2⁶⁴ is reversible because the multiplier and modulus have no common factor above one. Different constants for different positions make order matter. Combining the products with bitwise exclusive OR (XOR) can still map two sequences to one integer.</li>
+<li>Two distinct 64-bit integers cannot agree modulo all eight distinct primes for one order. Their difference would have to be divisible by the product of those primes, larger than the entire 64-bit range. This is a consequence of the Chinese remainder theorem. If the mixed integers already match, every remainder matches too.</li>
+<li>A single shared row contributes 128 of 2,048 coordinates. Other rows can still distinguish the phrases. A collision probability of 1/p for a table of size p assumes independent uniform residues. Real token frequencies need not follow that assumption.</li>
 </ul>
+</details>
 
 <h2 id="ple-inject">Let context decide what to keep</h2>
 <p>The lookup is deterministic, but the four streams need not accept it equally. Project the concatenated embedding into four 2,048-wide keys and one shared value <em>v</em>. Each stream acts as a query. With separately learned RMSNorms on queries and keys, compute</p>
@@ -121,9 +125,10 @@
 <p>Notice the extreme separation between <em>memory parameters</em> and <em>compute parameters</em> inside PLE: the dense GPU projections—<code>W<sub>k</sub></code> (2,048 × 8,192 = 16.78M), <code>W<sub>v</sub></code> (2,048 × 2,048 = 4.19M), three 8,192-channel RMSNorms (24.6K), and the 4-tap depthwise Conv1D (32.8K)—total just <strong>21,028,864 (21.03M) active parameters</strong>, or roughly 0.1% of the <strong>20.48B</strong> lookup table weights.</p>
 <p>During decoding, keep two original IDs for the next hash and nine past normalized inputs for the convolution. The hash substitutes the end-of-sequence ID for missing history at sequence boundaries, including packed sequence starts. Multimodal inputs retain the placeholder IDs for hashing even as the residual path receives visual features.</p>
 
+<details class="extra"><summary>How to fetch rows while layer 1 runs</summary>
 <h2 id="ple-offload">Systems architecture: async RAM offloading &amp; prefetching</h2>
 <p><span class="badge novel">Systems</span> At 38.15 GiB in BF16 (20.48B parameters), the PLE table adds more than half as many weights again on top of the entire 35.04B main language model (<a href="reference.html#parameters">about 65.3 GiB in BF16</a>). Yet unlike MoE experts—whose routing IDs depend on hidden states computed deep inside the network—PLE row indices depend <strong>exclusively on the input token IDs</strong> already known on the host CPU at <code>t = 0</code>.</p>
-<p>Because Qwen4 injects PLE at <strong>layer 2</strong>, an inference engine can keep the entire 38.15 GiB table in inexpensive host DDR5 RAM instead of scarce GPU HBM. The instant token IDs arrive, CPU threads compute the 16 prime hashes, gather the <code>16 × 128 × 2 B = 4 KiB/token</code> slice from DDR5, and issue an asynchronous non-blocking PCIe DMA copy (<code>cudaMemcpyAsync</code> on a dedicated copy stream) concurrently while the GPU executes the Token Embedding and Layer 1 (Gated DeltaNet + MoE). The rows land in HBM before Layer 2 starts, hiding the transfer behind Layer 1 compute.</p>
+<p>One option is to gather the 16 rows in CPU memory and send them to the GPU over PCIe, the bus connecting the devices. Direct memory access (DMA) lets a transfer proceed while layer 1 runs. For BF16, a two-byte format, this moves 16 × 128 × 2 = 4,096 bytes per token. If the rows arrive late, layer 2 must wait.</p>
 
 <figure>
 <svg viewBox="0 0 600 212" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Asynchronous prefetch timeline: while the GPU executes Token Embedding and Layer 1, the host CPU hashes token IDs, gathers 4 KiB per token from DDR5 RAM, and streams the rows over PCIe DMA so they arrive before Layer 2 PLE injection.">
@@ -201,6 +206,8 @@
   </tbody>
 </table>
 </div>
-<p class="math-note">Transfer times show raw wire time (bytes / peak unidirectional bandwidth). Even at batch size 256 (1 MiB total), PCIe Gen5 transfer takes ~16 µs—a tiny fraction of Layer 1 execution—making host DDR5 RAM the ideal home for the 38.15 GiB PLE table.</p>
+<p class="math-note">Dividing bytes by link bandwidth gives an ideal transfer time. Gathering scattered rows, scheduling the copy and sharing the link can add latency.</p>
+</details>
 
 <aside>The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L679-L901">lookup and gating implementation</a> specifies the exact hash, padding and caches. For the broader question of allocating model capacity to memory, see the <a href="https://arxiv.org/abs/2601.07372">Engram paper</a>.</aside>
+<p class="bridge">A trigram at the end of the meeting cannot reach the opening line. To carry information farther, the decoder needs a state that changes as the transcript unfolds.</p>

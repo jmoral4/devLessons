@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a language model predicts · Model Anatomy</title><link rel="stylesheet" href="guide.css"><link rel="icon" href="mark.svg">
+<script src="search.js" defer></script><script src="guide.js" defer></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><button id="menu" aria-label="Toggle chapters" aria-expanded="false">☰</button>
+<a class="brand" href="index.html"><img src="mark.svg" alt="">Model Anatomy</a><span class="model">Qwen4-35B-A3B</span>
+<button id="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search guide<kbd>/</kbd></button>
+<a class="sources" href="reference.html#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Sources</a></header>
+<nav aria-label="Chapters"><small>Start here</small><a href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"/></svg>Overview</a><a href="primer.html" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12v5H3zM3 14h7v5H3zM14 16h7m-3-3 3 3-3 3"/></svg>One prediction</a><small>Inputs</small><a href="tokens.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M12 5v15M8 20h8"/></svg>Tokens & embeddings</a><a href="vision.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Images & video</a><small>Decoder</small><a href="streams.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h5c6 0 2 14 8 14h5M3 19h5c6 0 2-14 8-14h5M3 12h18"/></svg>Gated residuals</a><a href="ple.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 6 21M18 3l-3 18M4 9h17M3 15h17"/></svg>N-gram embeddings</a><a href="delta.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>Gated DeltaNet</a><a href="qsa.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="19" r="1.25" fill="currentColor"/><circle cx="12" cy="12" r="1.25" fill="currentColor"/><circle cx="12" cy="19" r="1.25" fill="currentColor"/><circle cx="19" cy="19" r="1.25" fill="currentColor"/></svg>Sparse attention</a><a href="experts.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5M5 17v-5h14v5M12 12v5"/><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Mixture of experts</a><small>Generation</small><a href="output.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m5 11V4m5 16v-7m5 7V7"/></svg>Prediction & training</a><a href="inference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Inference & MTP</a><small>Appendix</small><a href="reference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Model reference</a></nav><main id="content" class="lesson"><div class="eyebrow">Foundations</div><h1>How a language model predicts</h1><p class="lead">Read “the river bank” and “the central bank.” The last word is identical. Why would a language model give it two different continuations?</p>
+<h2 id="loop">One prediction at a time</h2>
+<p>A large language model (LLM) learns a function from a <strong>prefix</strong>, everything written so far, to probabilities for the next <strong>token</strong>, a piece of text such as a word, part of a word or punctuation. A tokenizer converts those pieces to integer IDs. The model scores IDs, and the application chooses one, appends it and repeats. This feedback loop is called <strong>autoregressive generation</strong>.</p>
+<figure class="pipeline" aria-label="One generation step">
+<div><b>Prefix</b><code>river bank</code></div>
+<div><b>Decoder</b><span>Update each position using the prefix</span></div>
+<div><b>Next token</b><code>erodes</code></div>
+<figcaption>Append the chosen token. Now the prefix is “river bank erodes” and the next prediction might be “slowly”. Generation stops at an end marker or a limit. We use whole words and invented scores throughout this example.</figcaption>
+</figure>
+<p>In code you might write <code>predict(ids, weights)</code>. The <strong>weights</strong> are numbers adjusted during training. A saved set is a checkpoint. During ordinary generation, or <strong>inference</strong>, these numbers stay fixed. The intermediate results, called <strong>activations</strong>, change with the input. Keeping some of them for the next step saves recomputation.</p>
+<h2 id="rows">From array indices to meaning in context</h2>
+<p>Think of an embedding table as <code>float E[vocabulary_size][width]</code>. Each ID retrieves one row, a vector. Stacking the rows for our two words gives a matrix. With a batch of three such examples the array has shape <code>[3, 2, width]</code>. An array with any number of axes is called a tensor here.</p>
+<p>Both prompts start with the same row for “bank”. If we scored the next word from that row alone, both prompts would produce identical probabilities. A <strong>decoder</strong> solves this by repeatedly updating the rows. A row after an update is a hidden state. A conventional Transformer layer does two jobs.</p>
+<ol><li><strong>Mix information across positions.</strong> Self-attention lets “bank” read “river”. A causal mask rules out reading future words, so “river” cannot read “bank”. Position information also helps distinguish which word came where.</li>
+<li><strong>Transform each row separately.</strong> A feed-forward network applies the same learned function to each updated row. It can combine the newly arrived clue with features already present in “bank”.</li></ol>
+<p>Each job can add its result back to the old row, a <strong>residual connection</strong>. Normalization keeps the typical size of numbers manageable. Stacking layers lets one position use clues that earlier layers have already combined.</p>
+<h2 id="attention-lab">Let “bank” read one clue</h2>
+<p>An attention <strong>head</strong> is one independent read. From each row it computes three vectors. The <strong>query</strong> specifies what this position seeks. A <strong>key</strong> determines how well another row matches. The <strong>value</strong> carries the information to take from that row. They all come from the same sequence, hence <em>self</em>-attention.</p>
+<p>To make a vector, a learned matrix takes several dot products with the input. For example, <code>[2, 1] · [3, −1] = 2×3 + 1×(−1) = 5</code>. This mapping is a <strong>projection</strong>. A dot product also compares a query with a key. Our head uses just one number per vector, so that comparison is multiplication.</p>
+<figure id="bank-lab">
+<label for="clue">Prefix <select id="clue"><option value="3">river bank</option><option value="-3">central bank</option></select></label>
+<label><input type="checkbox" id="blind"> Hide the first word from attention</label>
+<table><thead><tr><th>Word</th><th>Key</th><th>Share</th><th>Value</th></tr></thead>
+<tbody><tr><td id="word">river</td><td>ln 2</td><td id="share">⅔</td><td id="value">3</td></tr>
+<tr><td>bank</td><td>0</td><td id="self">⅓</td><td>0</td></tr></tbody></table>
+<div aria-live="polite">
+<p id="mix">Read = ⅔ × 3 + ⅓ × 0 = 2</p>
+<div class="prediction"><span>erodes</span><meter id="river" min="0" max="1" value=".881" aria-label="erodes"></meter><output id="rprob">88.1%</output></div>
+<div class="prediction"><span>lends</span><meter id="central" min="0" max="1" value=".119" aria-label="lends"></meter><output id="cprob">11.9%</output></div>
+</div>
+<figcaption>Switch the first word. Then hide it and switch again. This toy model has one head, two possible outputs and no other path for the clue. A real decoder has many paths.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ function predict(){
+  const v=Number(el('clue').value), hidden=el('blind').checked
+  const h=hidden?0:2*v/3, p=1/(1+Math.exp(-h))
+  el('word').textContent=v>0?'river':'central'
+  el('value').textContent=v
+  el('share').textContent=hidden?'0':'⅔'
+  el('self').textContent=hidden?'1':'⅓'
+  el('mix').textContent=hidden?'Read = 1 × 0 = 0':'Read = ⅔ × ('+v+') + ⅓ × 0 = '+h
+  el('river').value=p
+  el('central').value=1-p
+  el('rprob').value=(100*p).toFixed(1)+'%'
+  el('cprob').value=(100*(1-p)).toFixed(1)+'%'
+ }
+ el('clue').onchange=el('blind').onchange=predict
+ predict()
+}
+</script>
+<p><strong>Where did ⅔ come from?</strong> Give “bank” query 1. Its scores against the two keys are ln 2 and 0. Softmax turns scores into shares by exponentiating each and dividing by the sum. The natural logarithm undoes exponentiation, so we get 2 and 1, then ⅔ and ⅓. The weighted average of the values is 2 for “river” and −2 for “central”. Hiding the clue removes it before normalization.</p>
+<p><strong>Where did 88.1% come from?</strong> Use the read as the raw score, or <strong>logit</strong>, for “erodes” and zero for “lends”. A second softmax gives <code>exp(2)/(exp(2)+1)</code>. The first softmax distributed attention over input positions. This one distributes probability over output tokens.</p>
+<h2 id="learning">How could the model learn that distinction?</h2>
+<p>Suppose the training text continues “river bank erodes”. We know the target by looking one word ahead. The loss measures surprise as <code>−ln(probability of target)</code>. At 50% the loss is 0.693. At 88.1% it falls to about 0.127. A wrong but confident 11.9% prediction costs about 2.13.</p>
+<p>For a concrete update, multiply the read by a trainable weight <em>w</em> before scoring “erodes”. Start at zero. With a read of 2 the scores tie. The slope of loss with respect to <em>w</em> is <code>(0.5 − 1) × 2 = −1</code>. Taking a step of size 0.1 against that slope sets <em>w</em> to 0.1. The new logit is 0.2, raising the probability to 55%.</p>
+<p>The collection of slopes is the <strong>gradient</strong>. Backpropagation computes it by applying the chain rule from the loss back through each operation. An optimizer uses gradients from many examples to adjust weights. That is how projections can learn useful clues without a programmer listing meanings of “bank”.</p>
+<details><summary>Would “central bank lends” undo that update?</summary><p>At the same starting weight, “erodes” now has target 0 and the read is −2. The slope is (0.5 − 0) × (−2) = −1 again. Both examples favor increasing the same weight. The sign of the read carries the distinction.</p></details>
+<h2 id="scale">What changes in Qwen4?</h2>
+<p>With a million tokens, comparing every position to every earlier position is expensive. Qwen4 alternates <a href="delta.html">updating a small memory</a> with <a href="qsa.html">reading selected groups of positions</a>. The feed-forward step also makes a choice. It routes each row to a few <a href="experts.html">expert networks</a>. Keep those two questions separate as you read. Which evidence reaches this row? Which weights process it?</p>
+<p>Next, see how the <a href="tokens.html">real tokenizer</a> builds IDs. The <a href="index.html#lineage">architecture history</a> places these choices alongside earlier work.</p>
+
+<footer><a href="index.html"><small>← Previous</small>Overview</a><a href="tokens.html"><small>Next →</small>Tokens & embeddings</a></footer></main>
+<dialog aria-label="Search guide"><form method="dialog"><input id="query" type="search" placeholder="Search chapters, concepts and equations" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog></body></html>
