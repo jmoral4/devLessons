@@ -51,7 +51,7 @@
 <details class="extra"><summary>Derive the recurrence and test its stability</summary>
 <p>Expanding the three state-update lines above collapses them into a single affine recurrence in the previous state <i>S</i> ∈ ℝ<sup>128 × 128</sup>:</p>
 <div class="equation">S<sub>t</sub> = α<sub>t</sub> (I − β<sub>t</sub> k<sub>t</sub> k<sub>t</sub>ᵀ) S<sub>t−1</sub> + β<sub>t</sub> k<sub>t</sub> v<sub>t</sub>ᵀ</div>
-<p class="math-note">Using key-rows × value-columns (<i>S</i> ∈ ℝ<sup>d<sub>k</sub> × d<sub>v</sub></sup>) throughout this chapter. Papers that store <i>S</i> transposed (ℝ<sup>d<sub>v</sub> × d<sub>k</sub></sup>) write the algebraically identical right-multiplication <i>S</i><sub>t</sub> = α<sub>t</sub><i>S</i><sub>t−1</sub>(I − β<sub>t</sub><i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ) + β<sub>t</sub><i>v</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ.</p>
+<p class="math-note">Using key-rows × value-columns (<i>S</i> ∈ ℝ<sup>d<sub>k</sub> × d<sub>v</sub></sup>) throughout this chapter. Papers that store <i>S</i> transposed (ℝ<sup>d<sub>v</sub> × d<sub>k</sub></sup>) write the algebraically identical right-multiplication <i>S</i><sub>t</sub> = α<sub>t</sub><i>S</i><sub>t−1</sub>(I − β<sub>t</sub><i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ) + β<sub>t</sub><i>v</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ. <a href="math.html#orientation">Try both reads on a 128 × 128 memory</a> to see why shape checks alone can miss a transpose error.</p>
 <table>
 <thead><tr><th>Generation / family</th><th>State recurrence (<i>S</i> ∈ ℝ<sup>d<sub>k</sub> × d<sub>v</sub></sup>)</th><th>Forgetting &amp; editing behavior</th></tr></thead>
 <tbody>

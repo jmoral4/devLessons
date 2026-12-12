@@ -1,0 +1,230 @@
+<p class="lead">Every chapter in this guide speaks three small dialects of math. Linear algebra moves information, probability turns scores into choices, and calculus tells weights which way to move. You need only a specific slice of each, and every idea on this page can be checked by hand with two-dimensional numbers.</p>
+<aside><strong>Already comfortable?</strong> Try three questions. What shape results from multiplying a [3, 4] matrix by a [4, 2] matrix? What does softmax([0, 0]) return? If y = 3x and z = y², what is dz/dx at x = 1?
+<details><summary>Answers</summary><p>[3, 2], because the shared inner size 4 disappears. [0.5, 0.5], because equal scores give equal shares. 18, because the chain rule multiplies 2y = 6 by 3. If all three felt routine, skim the <a href="#notation">notation table</a> and continue to <a href="networks.html">Neural networks</a>.</p></details></aside>
+
+<h2 id="vectors">A vector is a list of features</h2>
+<p>A <strong>vector</strong> is an ordered list of numbers. You can read it as a point, an arrow from the origin or a record with numbered fields. Suppose we describe words with two invented features, “watery” and “financial.” Then “river” might be [0.9, 0.1] and “loan” [0.1, 0.8]. The number of coordinates is the vector’s <strong>width</strong> or dimension, written d.</p>
+<p>The notation x ∈ ℝ<sup>d</sup> says x holds d real numbers. Qwen4 represents each token position with d = 2,048 coordinates. Nobody labels them. Training discovers directions that help prediction, and a single concept is usually spread across many coordinates.</p>
+<p>Two operations come up constantly. Adding vectors adds matching coordinates, [1, 2] + [3, −1] = [4, 1]. Scaling multiplies every coordinate, 2 × [1, 2] = [2, 4]. A <strong>residual update</strong> in a decoder is nothing more than adding a learned change vector to the current one.</p>
+
+<h2 id="dot">The dot product measures agreement</h2>
+<p>The <strong>dot product</strong> multiplies matching coordinates and sums them, a · b = Σ<sub>i</sub> a<sub>i</sub>b<sub>i</sub>. For [2, 1] and [3, −1] that is 6 − 1 = 5. Geometrically it equals ‖a‖ ‖b‖ cos θ, where θ is the angle between the arrows and ‖a‖ = √(a · a) is the length, or <strong>L2 norm</strong>. So a dot product is largest for fixed lengths when arrows point the same way, zero when they are perpendicular and negative when they point apart.</p>
+<figure id="dot-lab">
+<div class="lab-row">
+<label>Angle of a <output id="dot-aa-v"></output><input id="dot-aa" type="range" min="0" max="180" value="20"></label>
+<label>Angle of b <output id="dot-ab-v"></output><input id="dot-ab" type="range" min="0" max="180" value="80"></label>
+<label>Length of a <output id="dot-la-v"></output><input id="dot-la" type="range" min="0.2" max="2" step="0.1" value="1"></label>
+</div>
+<div><svg class="lab-svg" viewBox="-110 -110 220 130" role="img" aria-label="Two arrows from a common origin. The green arrow is a and the orange arrow is b.">
+<path d="M-100 0H100M0 10V-100" stroke="#dbe5e3"/><circle r="50" fill="none" stroke="#eef5f3"/>
+<line id="dot-a" x1="0" y1="0" stroke="#087c73" stroke-width="4" stroke-linecap="round"/><line id="dot-b" x1="0" y1="0" stroke="#e77250" stroke-width="4" stroke-linecap="round"/>
+</svg></div>
+<div class="lab-out" aria-live="polite"><p id="dot-vec"></p><p id="dot-res"></p></div>
+<figcaption>Green is a and orange is b, whose length stays 1. The dot product changes with both angle and length. Cosine similarity divides out the lengths and keeps only direction.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ function dot(){
+  const aa=+el('dot-aa').value,ab=+el('dot-ab').value,la=+el('dot-la').value,r=Math.PI/180
+  const a=[la*Math.cos(aa*r),la*Math.sin(aa*r)],b=[Math.cos(ab*r),Math.sin(ab*r)]
+  const d=a[0]*b[0]+a[1]*b[1],c=d/la
+  el('dot-aa-v').value=aa+'°';el('dot-ab-v').value=ab+'°';el('dot-la-v').value=la.toFixed(1)
+  for(const [id,v] of [['dot-a',a],['dot-b',b]]){el(id).setAttribute('x2',50*v[0]);el(id).setAttribute('y2',-50*v[1])}
+  el('dot-vec').textContent='a = ['+a.map(x=>x.toFixed(2)).join(', ')+']   b = ['+b.map(x=>x.toFixed(2)).join(', ')+']'
+  const verdict=aa===ab?'same direction':Math.abs(aa-ab)===180?'opposite directions':Math.abs(c)<0.05?'nearly orthogonal':c>0?'positive alignment':'negative alignment'
+  el('dot-res').textContent='a · b = '+d.toFixed(2)+'   cos θ = '+c.toFixed(2)+'  ('+verdict+')'
+ }
+ for(const id of ['dot-aa','dot-ab','dot-la'])el(id).oninput=dot
+ dot()
+}
+</script>
+<p>Dividing a vector by its length gives a unit vector. After that <strong>L2 normalization</strong>, the dot product of two vectors is exactly their cosine similarity. A related size measure is the <strong>root mean square</strong>, RMS(x) = ‖x‖ / √d, the typical magnitude of one coordinate. RMSNorm divides by it.</p>
+<h3 id="high-dim">High-dimensional space is roomy</h3>
+<p>In two dimensions, random arrows often overlap. In thousands of dimensions, two random unit vectors are almost always nearly perpendicular. Their dot product has a typical size of about 1/√d, roughly 0.09 for d = 128 and 0.02 for d = 2,048. That is why a model can store many features in one vector with only mild interference.</p>
+<p>The same arithmetic explains a scale factor you will see in attention. If q and k have d independent coordinates with mean 0 and variance 1, then q · k is a sum of d such products and has variance d. Its typical size grows like √d, so for d = 256 a raw score is often around ±16. Dividing by √d brings it back to about ±1 before softmax.</p>
+<p class="seen"><b>In Qwen4</b>Attention scores and the <a href="qsa.html#qsa-basics">√d scaling</a>, router scores in <a href="experts.html#router">mixture of experts</a>, output <a href="output.html#head">logits</a> and the L2-normalized keys of <a href="delta.html#delta-input">Gated DeltaNet</a> are all dot products.</p>
+
+<h2 id="matrices">A matrix applies many dot products at once</h2>
+<p>A <strong>matrix</strong> W with m rows and n columns, written W ∈ ℝ<sup>m×n</sup>, maps an n-vector to an m-vector. Each output coordinate is the dot product of one row of W with the input. You can read each row as a detector that asks “how much of my pattern is present?”</p>
+<div class="equation">W = [[1, 0, 2], [0, 1, −1]] &nbsp; x = [3, 4, 5]<br>Wx = [1·3 + 0·4 + 2·5, 0·3 + 1·4 − 1·5] = [13, −1]</div>
+<p>Learning the entries of W is learning which patterns to detect. In this guide a learned matrix that changes a vector’s width or basis is called a <strong>projection</strong>. Projections can shrink width, as in a 2,048 → 256 bottleneck, or expand it, as in 2,048 → 4,096. A matrix with m × n entries stores m × n trainable <strong>parameters</strong>. A 2,048 × 4,096 projection alone holds 8,388,608 of them.</p>
+<p>Multiplying an [m, n] matrix by an [n, p] matrix applies the same operation to p columns at once. The inner sizes must match and then vanish, leaving [m, p]. Each of the m × p results needs n multiply-adds, so the cost is m × n × p multiply-adds, conventionally counted as 2mnp floating-point operations (FLOPs). This one operation, a matrix multiply or GEMM, accounts for most of the arithmetic in an LLM.</p>
+<p class="seen"><b>In Qwen4</b>Every box in the architecture diagrams is mostly matrix products. <a href="systems.html#flops">Hardware &amp; scale</a> uses the 2mnp rule to estimate cost.</p>
+
+<h2 id="tensors">Shapes are the type system</h2>
+<p>A <strong>tensor</strong> generalizes vectors and matrices to any number of axes. Its <strong>shape</strong> lists the size of each axis. A batch of B examples, each with L token positions of width d, has shape [B, L, d]. Reading shapes is the fastest way to understand model code. Most bugs are shape bugs.</p>
+<table><thead><tr><th>Shape</th><th>Read it as</th><th>Example in this guide</th></tr></thead><tbody>
+<tr><td>[d]</td><td>One position’s features</td><td>A 2,048-wide hidden state</td></tr>
+<tr><td>[L, d]</td><td>A sequence of positions</td><td>Embedding rows for a prompt</td></tr>
+<tr><td>[B, L, d]</td><td>A batch of sequences</td><td>The decoder’s main activation</td></tr>
+<tr><td>[B, L, H, d<sub>h</sub>]</td><td>Width split into H heads of size d<sub>h</sub></td><td>16 attention heads of width 256</td></tr>
+<tr><td>[V, d]</td><td>A lookup table with V rows</td><td>248,320 × 2,048 embedding table</td></tr></tbody></table>
+<p>Two shape operations recur. A <strong>reshape</strong> reinterprets the same numbers with different axes. Splitting 4,096 coordinates into 16 heads of 256 is a reshape. A <strong>gather</strong> picks rows of a table by index, like <code>E[ids]</code> in NumPy. It gives the same answer as multiplying a one-hot vector, all zeros except a single 1, by the table, without wasting work on zeros.</p>
+<figure id="shape-lab">
+<div class="lab-row">
+<label>A rows m<input id="sh-m" type="number" min="1" max="8192" value="4"></label>
+<label>A columns n<input id="sh-n" type="number" min="1" max="8192" value="2048"></label>
+<label>B rows<input id="sh-k" type="number" min="1" max="8192" value="2048"></label>
+<label>B columns p<input id="sh-p" type="number" min="1" max="8192" value="256"></label>
+</div>
+<div class="lab-out" aria-live="polite"><p id="shape-out"></p><p id="shape-cost"></p></div>
+<figcaption>Defaults: four token rows of width 2,048 pass through a 2,048 → 256 projection. Change B’s rows to see a mismatch.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id),fmt=n=>n.toLocaleString('en-US')
+ function shape(){
+  const [m,n,k,p]=['sh-m','sh-n','sh-k','sh-p'].map(id=>Math.max(1,Math.round(+el(id).value)||1))
+  if(n!==k){
+   el('shape-out').textContent='[ '+m+', '+n+' ] × [ '+k+', '+p+' ] is undefined because inner sizes '+n+' and '+k+' differ.'
+   el('shape-cost').textContent='Set B’s row count to '+n+' to keep '+p+' output columns.'+(n===p?' Alternatively, transpose B for '+k+' output columns.':'')
+   return
+  }
+  el('shape-out').textContent='[ '+m+', '+n+' ] × [ '+k+', '+p+' ] → [ '+m+', '+p+' ]'
+  el('shape-cost').textContent=fmt(m*n*p)+' multiply-adds = '+fmt(2*m*n*p)+' FLOPs. B stores '+fmt(k*p)+' numbers.'
+ }
+ for(const id of ['sh-m','sh-n','sh-k','sh-p'])el(id).oninput=shape
+ shape()
+}
+</script>
+<p><strong>Broadcasting</strong> lets an operation repeat a smaller tensor along missing axes. Adding a bias of shape [d] to activations of shape [B, L, d] adds the same bias to every position. Multiplying a [4, 2,048] tensor by a [4, 1] column of scales gives each row its own multiplier.</p>
+
+<h2 id="transpose">Transposes, outer products and rank</h2>
+<p>The <strong>transpose</strong> Wᵀ swaps rows and columns, so an [m, n] matrix becomes [n, m]. Treat vectors as columns. Then aᵀb is a 1 × 1 result, the dot product, while abᵀ is a full matrix called the <strong>outer product</strong>. Its entry (i, j) is a<sub>i</sub>b<sub>j</sub>.</p>
+<div class="equation">k = [1, 0], v = [5, 7] &nbsp;→&nbsp; k vᵀ = [[5, 7], [0, 0]]</div>
+<p>Every row of an outer product is a multiple of the same vector, so it has <strong>rank</strong> at most one. The rank is zero if either vector is zero and one otherwise. Rank counts how many independent directions a matrix can produce. A sum of r outer products has rank at most r.</p>
+<h3 id="memory-matrix">A matrix can be a memory</h3>
+<p>Outer products let a matrix store key–value associations. Write two pairs into S = k₁v₁ᵀ + k₂v₂ᵀ with k₁ = [1, 0], v₁ = [5, 7], k₂ = [0, 1] and v₂ = [2, −1]. That gives S = [[5, 7], [2, −1]]. To read, multiply by a key, Sᵀk₁ = [5, 7]. The first value comes back exactly because the keys are <strong>orthonormal</strong>. Each has length one and their dot product is zero.</p>
+<p>Now read with an overlapping key, k = [0.6, 0.8]. The result is 0.6 × [5, 7] + 0.8 × [2, −1] = [4.6, 3.4], a blend of both values. That blending is <strong>interference</strong>. A d × d matrix can hold at most d perfectly separable associations, and adding more crowds the space.</p>
+<p class="seen"><b>In Qwen4</b><a href="delta.html#delta-rule">Gated DeltaNet</a> keeps exactly this kind of 128 × 128 memory and writes to it with outer products. The gated residual mixer applies a <a href="streams.html#read-write">rank-one update</a> across four streams.</p>
+<h3 id="orientation">Why a 128 × 128 memory can hide a transpose error</h3>
+<p>Imagine keys with two coordinates and values with three. Writing kvᵀ makes S a 2 × 3 matrix. A query q has two coordinates, so Sᵀq returns three numbers and Sq fails the shape check. In Qwen4 both widths are 128. Now <em>both</em> products return 128 numbers. How can we tell which one reads the value we wrote?</p>
+<p>Use the memory above as the top-left corner of a 128 × 128 matrix and fill the rest with zeros. Its first row is [5, 7, …] and its first column is [5, 2, …]. Ask for the first key. Which pair should come back?</p>
+<figure>
+<label for="memory-query">Query q</label>
+<select id="memory-query"><option value="1,0">First key [1, 0]</option><option value="0,1">Second key [0, 1]</option><option value="0.6,0.8">Blend [0.6, 0.8]</option></select>
+<div class="lab-out" aria-live="polite"><p id="memory-row"></p><p id="memory-column"></p></div>
+<figcaption>Only the first two coordinates are shown. The remaining 126 are zero. Each query weights the rows in Sᵀq and the columns in Sq.</figcaption>
+</figure>
+<script>
+{
+ const query=document.getElementById('memory-query')
+ const S=Array.from({length:128},()=>new Float64Array(128))
+ S[0].set([5,7])
+ S[1].set([2,-1])
+ function readMemory(){
+  const q=new Float64Array(128)
+  q.set(query.value.split(',').map(Number))
+  const rows=new Float64Array(128),cols=new Float64Array(128)
+  for(let i=0;i<128;i++)for(let j=0;j<128;j++){
+   rows[j]+=q[i]*S[i][j]
+   cols[i]+=S[i][j]*q[j]
+  }
+  const pair=v=>'['+Array.from(v.slice(0,2),x=>Number(x.toFixed(2))).join(', ')+']'
+  document.getElementById('memory-row').textContent='Sᵀq = '+pair(rows)+' · reads the stored values'
+  document.getElementById('memory-column').textContent='Sq = '+pair(cols)+' · mixes up key and value axes'
+ }
+ query.onchange=readMemory
+ readMemory()
+}
+</script>
+<p><strong>Match the read to the write.</strong> Writing kvᵀ puts key coordinates on rows, so read with Sᵀq. If a paper writes vkᵀ, its memory M equals Sᵀ and its read Mq gives exactly the same answer. Switching only the read changes the calculation. To catch this in code, test unequal widths, then use a nonsymmetric square matrix with a known answer. A symmetric matrix would hide the error because S = Sᵀ.</p>
+<h3 id="low-rank">Low rank saves parameters</h3>
+<p>Instead of one large matrix, a network can learn two thin ones, W ≈ AB. An 8,192 × 8,192 matrix has 67,108,864 entries. Routing through 256 intermediate coordinates with A ∈ ℝ<sup>8,192×256</sup> and B ∈ ℝ<sup>256×8,192</sup> uses 4,194,304, sixteen times fewer, at the cost of limiting the rank to at most 256.</p>
+<h3 id="stretch">How much can a matrix stretch?</h3>
+<p>Apply D = [[0.9, 0], [0, 0.5]] ten times. The first coordinate shrinks to 0.9¹⁰ ≈ 0.35 of its value and the second to about 0.001. The largest factor by which a matrix can stretch any vector is its <strong>spectral norm</strong>. If repeated application uses a matrix with spectral norm below one, old content fades. Above one, it can blow up. The related <strong>eigenvalues</strong> are stretch factors along special directions that the matrix only scales.</p>
+
+<h2 id="elementwise">Elementwise operations and gates</h2>
+<p>The symbol ⊙ multiplies matching coordinates, [1, 2, 3] ⊙ [0, 0.5, 1] = [0, 1, 3]. This is the <strong>Hadamard product</strong>. When the second vector holds numbers between 0 and 1 computed from the input, it acts as a <strong>gate</strong>. A coordinate multiplied by 0 is closed off, by 1 passes through and by 0.5 is halved. Gates let a network decide, per input, which information flows.</p>
+<p class="seen"><b>In Qwen4</b>Gates appear in nearly every component: <a href="streams.html#read-write">stream reads</a>, <a href="delta.html#delta-rule">DeltaNet outputs</a>, <a href="qsa.html#qsa-index">sparse-attention outputs</a>, <a href="ple.html#ple-inject">n-gram injection</a> and the SwiGLU inside each <a href="experts.html#swiglu">expert</a>.</p>
+
+<h2 id="functions">Exponentials, logarithms and squashing</h2>
+<p>The exponential e<sup>x</sup> turns any real number into a positive one and turns sums into products, e<sup>a+b</sup> = e<sup>a</sup>e<sup>b</sup>. The natural logarithm ln undoes it and turns products into sums. Because sequence probabilities are long products of small numbers, models work with log-probabilities, which add.</p>
+<p>The <strong>sigmoid</strong> σ(z) = 1 / (1 + e<sup>−z</sup>) squashes any score into (0, 1). It gives σ(0) = 0.5 and σ(−z) = 1 − σ(z), so it is the standard way to produce a gate or a yes/no probability. <strong>Softplus</strong>, ln(1 + e<sup>z</sup>), is a smooth version of max(0, z) that is always positive. It is handy when a quantity such as a decay rate must stay positive.</p>
+<figure><svg viewBox="0 0 560 200" role="img" aria-label="Left: the sigmoid rises from 0 to 1 and passes 0.5 at zero. Right: softplus stays positive and approaches the dashed line max(0, z).">
+<g stroke="#dbe5e3"><path d="M30 170H260M145 175V40M310 170H540M425 175V40"/></g>
+<path d="M30 105H260" stroke="#cfe3df" stroke-dasharray="4 4"/>
+<path d="M310 170H425L540 40" fill="none" stroke="#e77250" stroke-width="2" stroke-dasharray="5 4"/>
+<path fill="none" stroke="#087c73" stroke-width="3" d="M30.0 169.7L34.8 169.6L39.6 169.5L44.4 169.3L49.2 169.1L54.0 168.9L58.8 168.6L63.5 168.2L68.3 167.7L73.1 167.0L77.9 166.2L82.7 165.1L87.5 163.8L92.3 162.2L97.1 160.1L101.9 157.6L106.7 154.5L111.5 150.8L116.2 146.3L121.0 141.0L125.8 135.0L130.6 128.3L135.4 120.9L140.2 113.1L145.0 105.0L149.8 96.9L154.6 89.1L159.4 81.7L164.2 75.0L169.0 69.0L173.8 63.7L178.5 59.2L183.3 55.5L188.1 52.4L192.9 49.9L197.7 47.8L202.5 46.2L207.3 44.9L212.1 43.8L216.9 43.0L221.7 42.3L226.5 41.8L231.2 41.4L236.0 41.1L240.8 40.9L245.6 40.7L250.4 40.5L255.2 40.4L260.0 40.3"/>
+<path fill="none" stroke="#087c73" stroke-width="3" d="M310.0 169.4L314.8 169.3L319.6 169.2L324.4 169.0L329.2 168.9L334.0 168.7L338.8 168.4L343.5 168.1L348.3 167.8L353.1 167.4L357.9 167.0L362.7 166.5L367.5 165.9L372.3 165.2L377.1 164.4L381.9 163.5L386.7 162.4L391.5 161.2L396.2 159.8L401.0 158.3L405.8 156.5L410.6 154.6L415.4 152.4L420.2 150.1L425.0 147.5L429.8 144.7L434.6 141.6L439.4 138.3L444.2 134.9L449.0 131.2L453.8 127.3L458.5 123.3L463.3 119.1L468.1 114.7L472.9 110.2L477.7 105.6L482.5 100.9L487.3 96.1L492.1 91.2L496.9 86.2L501.7 81.2L506.5 76.1L511.2 70.9L516.0 65.7L520.8 60.5L525.6 55.3L530.4 50.0L535.2 44.7L540.0 39.4"/>
+<g font-size="13" fill="#506769"><text x="145" y="22" text-anchor="middle" fill="#172d33">sigmoid σ(z)</text><text x="425" y="22" text-anchor="middle" fill="#172d33">softplus(z)</text>
+<text x="24" y="45" text-anchor="end">1</text><text x="24" y="109" text-anchor="end">0.5</text><text x="24" y="174" text-anchor="end">0</text>
+<text x="304" y="45" text-anchor="end">4</text><text x="304" y="174" text-anchor="end">0</text>
+<text x="30" y="192" text-anchor="middle">−6</text><text x="145" y="192" text-anchor="middle">0</text><text x="256" y="192" text-anchor="middle">6</text>
+<text x="316" y="192" text-anchor="middle">−4</text><text x="425" y="192" text-anchor="middle">0</text><text x="536" y="192" text-anchor="middle">4</text>
+<text x="470" y="160" fill="#e77250">max(0, z)</text></g></svg>
+<figcaption>The sigmoid maps scores to gate values. Softplus hugs the dashed max(0, z) but stays smooth and positive, so it never produces a negative rate.</figcaption></figure>
+
+<h2 id="softmax">Softmax turns scores into a distribution</h2>
+<p>Given raw scores s₁ … s<sub>n</sub>, <strong>softmax</strong> returns p<sub>i</sub> = e<sup>s<sub>i</sub></sup> / Σ<sub>j</sub> e<sup>s<sub>j</sub></sup>. Every output is positive and they sum to one, so the result is a probability distribution. Exponentiation magnifies gaps. A score one unit higher earns e ≈ 2.72 times the share.</p>
+<p>Three facts are used throughout the guide. First, adding the same constant to every score changes nothing, because it multiplies numerator and denominator alike. Implementations subtract the maximum score so no exponential overflows. Second, dividing scores by a <strong>temperature</strong> T &gt; 1 flattens the distribution and 0 &lt; T &lt; 1 sharpens it. At T = 0, samplers typically choose a highest-scoring token directly because division by zero is undefined. Third, softmax over two scores equals a sigmoid of their difference, p₁ = σ(s₁ − s₂). That is why the primer’s 88.1% equals σ(2).</p>
+<figure id="softmax-lab">
+<div class="lab-row">
+<label>Score “erodes” <output id="sm-a-v"></output><input id="sm-a" type="range" min="-4" max="4" step="0.5" value="2"></label>
+<label>Score “lends” <output id="sm-b-v"></output><input id="sm-b" type="range" min="-4" max="4" step="0.5" value="1"></label>
+<label>Score “floods” <output id="sm-c-v"></output><input id="sm-c" type="range" min="-4" max="4" step="0.5" value="0"></label>
+<label>Temperature <output id="sm-t-v"></output><input id="sm-t" type="range" min="0.1" max="5" step="0.1" value="1"></label>
+</div>
+<div id="sm-bars" aria-live="polite"></div>
+<div class="lab-out"><p id="sm-note"></p></div>
+<figcaption>Raise one score and watch every share change, because they compete for the same total. Push the temperature toward 0.1 and the largest score takes almost everything, which approaches argmax.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id),names=['erodes','lends','floods']
+ function soft(){
+  const s=['sm-a','sm-b','sm-c'].map(id=>+el(id).value),t=+el('sm-t').value,m=Math.max(...s)
+  const e=s.map(x=>Math.exp((x-m)/t)),z=e.reduce((a,b)=>a+b),p=e.map(x=>x/z)
+  for(const id of ['sm-a','sm-b','sm-c','sm-t'])el(id+'-v').value=(+el(id).value).toFixed(1)
+  el('sm-bars').innerHTML=p.map((v,i)=>'<div class="prob" style="grid-template-columns:70px 1fr 65px">'+names[i]+'<div><b style="width:'+(100*v).toFixed(1)+'%"></b></div>'+(100*v).toFixed(1)+'%</div>').join('')
+  const h=-p.reduce((a,v)=>a+(v>0?v*Math.log2(v):0),0)
+  el('sm-note').textContent='Entropy '+h.toFixed(2)+' bits (uniform over three would be 1.58). Sum of shares = '+p.reduce((a,b)=>a+b).toFixed(3)
+ }
+ for(const id of ['sm-a','sm-b','sm-c','sm-t'])el(id).oninput=soft
+ soft()
+}
+</script>
+<p>Two selection operations sit next to softmax. <strong>argmax</strong> returns the position of the largest score. <strong>top-k</strong> keeps the k largest and discards the rest. A small change in scores usually leaves the selected indices fixed. The selected scores themselves can still change. A router can therefore learn through softmax weights on the selected experts even though the discrete choice has no useful gradient.</p>
+<p class="seen"><b>In Qwen4</b>Softmax distributes attention over <a href="qsa.html#qsa-basics">selected positions</a> and probability over the <a href="output.html#sample">vocabulary</a>. Top-k chooses <a href="experts.html#router">8 of 256 experts</a> and <a href="qsa.html#qsa-index">512 key blocks</a>.</p>
+
+<h2 id="probability">Probability for prediction</h2>
+<p>A language model outputs a <strong>conditional distribution</strong>, P(next token | prefix). The vertical bar reads “given.” The <strong>chain rule of probability</strong> builds the probability of a whole sequence from those one-step predictions:</p>
+<div class="equation">P(x₁, x₂, …, x<sub>L</sub>) = P(x₁) · P(x₂ | x₁) · … · P(x<sub>L</sub> | x₁ … x<sub>L−1</sub>)</div>
+<p>Suppose P(river) = 0.01, P(bank | river) = 0.2 and P(erodes | river bank) = 0.881. The phrase has probability 0.01 × 0.2 × 0.881 ≈ 0.00176. Taking logs gives ln(0.01) + ln(0.2) + ln(0.881) ≈ −6.3413. Exponentiating gives approximately 0.001762. Long products can underflow to zero in floating-point arithmetic, so models often sum logs instead.</p>
+<p><strong>Sampling</strong> draws a token at random according to the distribution. Draw a uniform number r in [0, 1) and walk through the cumulative shares until they exceed r. With shares [0.665, 0.245, 0.090], r = 0.7 lands on the second token.</p>
+<p><strong>Entropy</strong>, H = −Σ p log₂ p, measures uncertainty in bits. A fair coin has 1 bit, a 90/10 coin about 0.47. <strong>Cross-entropy</strong> is the average of −ln P(actual next token) over training text. It is the loss LLMs minimize. Its exponential, <strong>perplexity</strong>, is the effective number of equally likely choices. A loss of 0.127 nats per token corresponds to a perplexity of about 1.14.</p>
+<p class="seen"><b>In Qwen4</b><a href="output.html#info-theory">Prediction &amp; training</a> derives cross-entropy, KL divergence and perplexity. Temperature, top-k and top-p appear in <a href="output.html#sample">sampling</a>.</p>
+
+<h2 id="calculus">Derivatives tell weights which way to move</h2>
+<p>A <strong>derivative</strong> is a slope, the rate at which an output changes when you nudge an input. For f(x) = x² at x = 3 the derivative is 2x = 6. You can check numerically, (3.01² − 3²) / 0.01 = 6.01. A positive slope says “increase x and f increases.” To <em>decrease</em> f, step against the slope.</p>
+<p>With several inputs, a <strong>partial derivative</strong> ∂f/∂x<sub>i</sub> nudges one input and holds the others fixed. Collect them and you get the <strong>gradient</strong>, ∇f, a vector pointing in the direction of steepest increase. For L(w₁, w₂) = w₁² + 3w₂ the gradient is [2w₁, 3].</p>
+<h3 id="chain-rule">The chain rule composes slopes</h3>
+<p>Networks are long compositions of simple functions. The <strong>chain rule</strong> says the slope of a composition is the product of the slopes along the way. Let y = 3x and z = y². Then dz/dx = (dz/dy)(dy/dx) = 2y × 3. At x = 1, y = 3, so dz/dx = 18. <a href="networks.html#backprop">Backpropagation</a> applies this rule from the loss backward through every operation.</p>
+<h3 id="jacobian">Jacobians for vector functions</h3>
+<p>When a function maps a vector to a vector, its slopes form a matrix, the <strong>Jacobian</strong> J, with entry (i, j) = ∂y<sub>i</sub>/∂x<sub>j</sub>. For y = [x₁x₂, x₁ + x₂] it is [[x₂, x₁], [1, 1]]. The chain rule becomes matrix multiplication of Jacobians.</p>
+<p>One case matters for deep networks. A residual block computes y = x + F(x), so its Jacobian is I + J<sub>F</sub>, where I is the identity matrix. When J<sub>F</sub> is small, the full Jacobian is close to the identity. Multiplying 40 Jacobians whose stretch is 0.9 shrinks a signal to 0.9⁴⁰ ≈ 1.5%. The identity path can reduce this risk, but the learned branch can also cancel it. For F(x) = −x, the Jacobian is I − I = 0 and no gradient gets through.</p>
+<p class="seen"><b>In Qwen4</b><a href="streams.html#residual">Gated residuals</a> builds on this identity path. The <a href="delta.html#delta-stability">DeltaNet stability</a> analysis asks whether a repeated transition can stretch old memory.</p>
+
+<h2 id="big-o">Big-O for model costs</h2>
+<p>Computer science notation carries over directly. Dense attention over a sequence of length L compares every position with every earlier one, about L²/2 pairs, so it is O(L²) in time. For a fixed-width RNN, one update takes O(1) time and processing L tokens takes O(L) time. During inference the RNN reuses O(1) total state. A dense attention KV cache adds O(1) data per token and grows to O(L) in total. At L = 1,048,576, the difference between L and L² is a factor of a million. Much of Qwen4’s design is about which terms grow with L and which do not.</p>
+
+<h2 id="notation">Notation reference</h2>
+<table><thead><tr><th>Symbol</th><th>Meaning</th><th>Example</th></tr></thead><tbody>
+<tr><td>x ∈ ℝ<sup>d</sup></td><td>x is a vector of d real numbers</td><td>A 2,048-wide hidden state</td></tr>
+<tr><td>W ∈ ℝ<sup>m×n</sup></td><td>A matrix with m rows and n columns</td><td>A projection’s weights</td></tr>
+<tr><td>x<sub>i</sub>, W<sub>ij</sub></td><td>One coordinate or entry</td><td>Feature i, row i column j</td></tr>
+<tr><td>xᵀ, Wᵀ</td><td>Transpose</td><td>qᵀk is a dot product</td></tr>
+<tr><td>‖x‖</td><td>Length (L2 norm)</td><td>‖[3, 4]‖ = 5</td></tr>
+<tr><td>⊙</td><td>Elementwise product</td><td>σ(z) ⊙ y gates y</td></tr>
+<tr><td>Σ, Π</td><td>Sum, product over an index</td><td>Σ<sub>j</sub> p<sub>j</sub> = 1</td></tr>
+<tr><td>σ(z)</td><td>Sigmoid, 1/(1 + e<sup>−z</sup>)</td><td>A gate in (0, 1)</td></tr>
+<tr><td>exp, ln</td><td>Exponential and natural log</td><td>ln e<sup>2</sup> = 2</td></tr>
+<tr><td>∂f/∂x, ∇f</td><td>Partial derivative, gradient</td><td>∇L drives training</td></tr>
+<tr><td>P(a | b)</td><td>Probability of a given b</td><td>P(next | prefix)</td></tr>
+<tr><td>argmax, top-k</td><td>Index of the largest; keep the k largest</td><td>Greedy decoding; expert routing</td></tr>
+<tr><td>O(·)</td><td>Growth rate, ignoring constants</td><td>O(L²) dense attention</td></tr>
+<tr><td>a ≈ b, a ∝ b</td><td>Approximately equal; proportional to</td><td>Cost ∝ L</td></tr></tbody></table>
+<details><summary>Check yourself · Why do two orthogonal keys not interfere in a matrix memory?</summary><p>Reading with key k₁ computes Sᵀk₁ = v₁(k₁ · k₁) + v₂(k₂ · k₁). Orthogonality makes k₂ · k₁ = 0, so only v₁ survives, scaled by ‖k₁‖². With unit keys it returns v₁ exactly.</p></details>
+<details><summary>Check yourself · Softmax gives [0.5, 0.5] for scores [3, 3]. What does it give for [103, 103]?</summary><p>Also [0.5, 0.5]. Adding the same constant to every score cancels. An implementation still subtracts the maximum first, because e¹⁰³ overflows even 32-bit floats.</p></details>
+<p>Next, <a href="networks.html">Neural networks</a> uses these tools to build a layer, define a loss and train it by gradient descent.</p>

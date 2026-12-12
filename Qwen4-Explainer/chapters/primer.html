@@ -59,4 +59,12 @@
 <details><summary>Would “central bank lends” undo that update?</summary><p>At the same starting weight, “erodes” now has target 0 and the read is −2. The slope is (0.5 − 0) × (−2) = −1 again. Both examples favor increasing the same weight. The sign of the read carries the distinction.</p></details>
 <h2 id="scale">What changes in Qwen4?</h2>
 <p>With a million tokens, comparing every position to every earlier position is expensive. Qwen4 alternates <a href="delta.html">updating a small memory</a> with <a href="qsa.html">reading selected groups of positions</a>. The feed-forward step also makes a choice. It routes each row to a few <a href="experts.html">expert networks</a>. Keep those two questions separate as you read. Which evidence reaches this row? Which weights process it?</p>
-<p>Next, see how the <a href="tokens.html">real tokenizer</a> builds IDs. The <a href="index.html#lineage">architecture history</a> places these choices alongside earlier work.</p>
+<h2 id="route">Choose your route</h2>
+<p>This page packed about two dozen ideas into one example: tensors, projections, softmax, loss, gradients, residuals and more. The Qwen4 chapters use each of them constantly, along with some this page only named. If any felt thin, the four foundations pages build them properly, each with small experiments and a pointer to where Qwen4 uses the idea.</p>
+<div class="route">
+<a href="math.html"><small>Foundations 1</small><b>Math toolkit</b><span>Dot products, matrix shapes, outer products, softmax, probability and the chain rule</span></a>
+<a href="networks.html"><small>Foundations 2</small><b>Neural networks</b><span>Layers, activations, SwiGLU, loss, gradient descent, backpropagation, AdamW, residuals and normalization</span></a>
+<a href="sequences.html"><small>Foundations 3</small><b>Sequence models</b><span>N-grams, RNNs, gates, attention, Transformers, the KV cache, linear attention and mixture of experts</span></a>
+<a href="systems.html"><small>Foundations 4</small><b>Hardware &amp; scale</b><span>Bytes and number formats, FLOPs, GPU memory, the roofline, parallelism and how LLMs are trained</span></a>
+</div>
+<p>Already comfortable with Transformers? Skip ahead to the <a href="tokens.html">real tokenizer</a>. Every chapter opens with a short “Before you start” list linking back to the exact foundations sections it uses, so you can fill a gap when you reach it. The <a href="sequences.html#lineage-map">lineage map</a> shows which parts of Qwen4 are borrowed and which are new.</p>

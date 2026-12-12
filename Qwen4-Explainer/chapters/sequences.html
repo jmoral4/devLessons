@@ -1,0 +1,184 @@
+<p class="lead">Qwen4 combines a recurrent memory, sparse attention, phrase lookups and expert routing. None of these came from nowhere. This page retraces nearly eighty years of sequence modeling, so that every Qwen4 component arrives as an answer to a problem you have already met.</p>
+
+<h2 id="lm">Language modeling is next-token prediction</h2>
+<p>A <strong>language model</strong> assigns probabilities to text. By the <a href="math.html#probability">chain rule of probability</a>, that reduces to one repeated question: given the tokens so far, how likely is each possible next token? Answer it well enough and the same model can continue stories, translate, write code or answer questions, because each of those is a kind of continuation.</p>
+<p>The difficulty is the prefix. It can be two words or a million tokens long, and the useful clue might be anywhere in it. Every design below is a different answer to the question “what do we keep from the past, and how do we look it up?”</p>
+
+<h2 id="ngrams">Counting: n-gram models</h2>
+<p>The oldest approach, going back to Shannon in 1948, is to count. A <strong>bigram</strong> model estimates P(next | previous word) from how often each pair appears in a corpus. A <strong>trigram</strong> conditions on two previous words, and an <strong>n-gram</strong> on n − 1. Here is a tiny corpus:</p>
+<p><code>the river bank erodes . the central bank lends . the river floods . the bank lends .</code></p>
+<figure id="ngram-lab">
+<label for="ng-prev">Context <select id="ng-prev"><option value="the">the</option><option value="bank" selected>bank</option><option value="river bank">river bank</option><option value="central bank">central bank</option><option value="the bank">the bank</option></select></label>
+<div id="ng-bars" aria-live="polite"></div>
+<div class="lab-out"><p id="ng-note"></p></div>
+<figcaption>Counts from the four-sentence corpus. One previous word cannot tell the two banks apart. Two previous words can, but each two-word context was seen only once.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ const words='the river bank erodes . the central bank lends . the river floods . the bank lends .'.split(' ')
+ function ngram(){
+  const ctx=el('ng-prev').value.split(' '),n=ctx.length,counts={}
+  for(let i=n;i<words.length;i++)if(words.slice(i-n,i).join(' ')===ctx.join(' '))counts[words[i]]=(counts[words[i]]||0)+1
+  const total=Object.values(counts).reduce((a,b)=>a+b,0)
+  el('ng-bars').innerHTML=Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([w,c])=>'<div class="prob" style="grid-template-columns:70px 1fr 90px">'+w+'<div><b style="width:'+(100*c/total).toFixed(1)+'%"></b></div>'+c+'/'+total+' = '+(100*c/total).toFixed(0)+'%</div>').join('')
+  el('ng-note').textContent=(n===1?'Bigram':'Trigram')+' context “'+ctx.join(' ')+'” appeared '+total+' time'+(total>1?'s':'')+'. '+(total<2?'One observation is thin evidence.':'More observations, but less context.')
+ }
+ el('ng-prev').onchange=ngram
+ ngram()
+}
+</script>
+<p>Counting runs into two walls. Longer contexts disambiguate better, but the number of possible contexts explodes. With a 248,320-token vocabulary there are about 6 × 10¹⁰ possible bigrams and 1.5 × 10¹⁶ trigrams, most never observed. And counts cannot generalize. Seeing “river bank erodes” tells a count table nothing about “stream bank erodes.”</p>
+<p class="seen"><b>In Qwen4</b>N-grams return in a modern form. Layer 2 <a href="ple.html#lookup">looks up learned vectors</a> for recent two- and three-token sequences by hashing, as a supplement to the neural computation rather than a replacement for it.</p>
+
+<h2 id="embeddings">Neural language models and embeddings</h2>
+<p><a href="https://www.jmlr.org/papers/v3/bengio03a.html">Bengio and colleagues (2003)</a> replaced count tables with a neural network. Each word gets a learned vector, an <strong>embedding</strong>, and a network predicts the next word from the vectors of the previous few. Words used in similar contexts receive similar vectors, so evidence about “river” transfers to “stream.” This is the <strong>distributional hypothesis</strong>: meaning is reflected in usage.</p>
+<p><a href="https://arxiv.org/abs/1301.3781">Word2vec (2013)</a> showed how much structure such vectors hold. The vector for “king” minus “man” plus “woman” lands near “queen.” Directions in embedding space can encode relationships. A modern LLM begins the same way, with a table of one vector per token, but every later layer revises each vector using context.</p>
+<p class="seen"><b>In Qwen4</b><a href="tokens.html#lookup">Tokens &amp; embeddings</a> fetches 2,048-wide rows from a 248,320-row table.</p>
+
+<h2 id="rnn">Recurrent networks: a running summary</h2>
+<p>A fixed window of previous words still caps how far back the model can see. A <strong>recurrent neural network</strong> (RNN) reads the sequence one token at a time and carries a <strong>hidden state</strong> forward, a fixed-size vector that summarizes everything seen so far:</p>
+<div class="equation">h<sub>t</sub> = tanh(W h<sub>t−1</sub> + U x<sub>t</sub> + b) &nbsp;&nbsp; P(x<sub>t+1</sub> | x₁ … x<sub>t</sub>) = softmax(V h<sub>t</sub>)</div>
+<figure><svg viewBox="0 0 600 175" role="img" aria-label="An RNN unrolled over four tokens. Each hidden state box receives the previous state and the current token, and emits a prediction.">
+<g fill="#e1f6ee" stroke="#087c73"><rect x="60" y="62" width="90" height="40" rx="6"/><rect x="190" y="62" width="90" height="40" rx="6"/><rect x="320" y="62" width="90" height="40" rx="6"/><rect x="450" y="62" width="90" height="40" rx="6"/></g>
+<g stroke="#087c73" stroke-width="1.8" fill="none"><path d="M22 82H60M150 82H190M280 82H320M410 82H450M540 82H572"/><path d="M105 132V102M235 132V102M365 132V102M495 132V102"/><path d="M105 62V42M235 62V42M365 62V42M495 62V42"/></g>
+<g font-size="14" fill="#172d33" text-anchor="middle"><text x="105" y="87">h₁</text><text x="235" y="87">h₂</text><text x="365" y="87">h₃</text><text x="495" y="87">h₄</text>
+<text x="105" y="152">river</text><text x="235" y="152">bank</text><text x="365" y="152">erodes</text><text x="495" y="152">slowly</text></g>
+<g font-size="12" fill="#506769" text-anchor="middle"><text x="105" y="32">P(x₂ | x₁)</text><text x="235" y="32">P(x₃ | x≤₂)</text><text x="365" y="32">P(x₄ | x≤₃)</text><text x="495" y="32">P(x₅ | x≤₄)</text><text x="22" y="74">h₀</text><text x="584" y="86">…</text></g>
+<text x="300" y="171" font-size="12" fill="#506769" text-anchor="middle">The same weights W, U, V are reused at every step.</text></svg>
+<figcaption>Unrolling the loop shows why an RNN is cheap at generation time: each new token costs one fixed-size update, no matter how long the prefix.</figcaption></figure>
+<p>With fixed dimensions, each RNN update takes O(1) time. Processing L tokens takes O(L) time, and inference keeps just O(1) recurrent state because each update replaces the previous state. A <a href="#kv-cache">dense KV cache</a> instead keeps an entry for every token, using O(L) space.</p>
+<p>Training typically stores intermediate states for the backward pass, so its memory use can grow with L. The forward pass of this RNN is <strong>sequential</strong> because h<sub>t</sub> needs h<sub>t−1</sub>, so a GPU cannot process the positions of a long sequence in parallel. And gradients must flow backward through every step, <strong>backpropagation through time</strong>, multiplying a Jacobian per token. That is the <a href="networks.html#depth">vanishing-gradient</a> problem again, now across time instead of depth.</p>
+<p>A fixed-size state also simply runs out of room. Suppose a single feature fades by a factor α each step. How much of the project code name from the first line of a transcript survives?</p>
+<figure id="fade-lab">
+<div class="lab-row">
+<label>Retention per step α <select id="fade-a"><option>0.5</option><option>0.9</option><option selected>0.99</option><option>0.999</option><option>0.9999</option></select></label>
+<label>Tokens since the clue <output id="fade-d-v"></output><input id="fade-d" type="range" min="1" max="6" step="1" value="3"></label>
+</div>
+<div class="lab-out" aria-live="polite"><p id="fade-out"></p></div>
+<figcaption>Remaining strength = α<sup>distance</sup>. A learned model can choose to retain a feature indefinitely, but then it is spending part of a fixed budget on that one fact.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ function fade(){
+  const a=+el('fade-a').value,d=10**(+el('fade-d').value),v=Math.pow(a,d)
+  el('fade-d-v').value=d.toLocaleString('en-US')
+  const e10=d*Math.log10(a)
+  el('fade-out').textContent=a+'^'+d.toLocaleString('en-US')+' = '+(v<1e-300?'about 10^'+Math.round(e10).toLocaleString('en-US').replace('-','−'):v<1e-4?v.toExponential(2):v.toFixed(4))+(v<0.01?'. The clue is effectively gone.':v>0.5?'. Most of the clue survives.':'. A faint trace remains.')
+ }
+ el('fade-a').onchange=el('fade-d').oninput=fade
+ fade()
+}
+</script>
+
+<h2 id="gates">Gates: learning what to keep</h2>
+<p>Hochreiter and Schmidhuber introduced <strong>LSTM</strong> in 1997 to help information survive across many steps. Gers and colleagues added the <a href="https://pubmed.ncbi.nlm.nih.gov/11032042/">forget gate</a> in 1999. In this later design, learned sigmoid <a href="math.html#elementwise">gates</a> control how much of each cell coordinate to keep and how much new content to write. Omitting biases, the update is</p>
+<div class="equation">f<sub>t</sub> = σ(W<sub>f</sub>[h<sub>t−1</sub>, x<sub>t</sub>]) &nbsp; i<sub>t</sub> = σ(W<sub>i</sub>[h<sub>t−1</sub>, x<sub>t</sub>])<br>c<sub>t</sub> = f<sub>t</sub> ⊙ c<sub>t−1</sub> + i<sub>t</sub> ⊙ c̃<sub>t</sub></div>
+<p>When the forget gate stays near 1, information and gradients can cross hundreds of steps. The gate values depend on the input, so the network can hold a fact until it becomes irrelevant and then release it. The GRU (2014) simplified the design with fewer gates. Data-dependent retention and data-dependent writing are the two ideas to carry forward.</p>
+<p class="seen"><b>In Qwen4</b><a href="delta.html#delta-rule">Gated DeltaNet</a> has exactly these two controls: a retention gate α and a write strength β, computed from each token.</p>
+
+<h2 id="attention-origin">Attention: stop compressing, start looking up</h2>
+<p>In 2014, <a href="https://arxiv.org/abs/1409.3215">sequence-to-sequence</a> models translated by encoding a whole source sentence into one RNN state, then decoding from it. Long sentences suffered, because one vector had to hold everything. <a href="https://arxiv.org/abs/1409.0473">Bahdanau, Cho and Bengio</a> let the decoder look back at <em>all</em> encoder states at every step and take a weighted average, with weights computed from how well each state matched what the decoder needed. That is <strong>attention</strong>.</p>
+<p>A useful analogy for a programmer is a dictionary lookup made soft. A Python <code>dict</code> compares a query to keys and returns the value of the exact match. Attention compares a query vector with every key vector by dot product, turns the scores into weights with softmax and returns the weighted average of the values. Because every step is differentiable, the model can learn what to put in queries, keys and values.</p>
+
+<h2 id="transformer">The Transformer</h2>
+<p><a href="https://arxiv.org/abs/1706.03762">Vaswani and colleagues (2017)</a> asked what happens if attention does all the sequence mixing and recurrence is dropped entirely. Each position computes a query, key and value from its own vector, and attends over the positions of the same sequence, hence <strong>self-attention</strong>. A layer then applies a feed-forward network to each position. Residual connections and normalization wrap both.</p>
+<figure><svg viewBox="0 0 600 220" role="img" aria-label="One pre-norm Transformer decoder layer. The input passes through norm and self-attention, is added back to a residual path, then through norm and a feed-forward network, and is added back again.">
+<g stroke="#087c73" stroke-width="1.8" fill="none"><path d="M30 130H45M105 130H125M235 130H253M277 130H295M355 130H375M485 130H503M527 130H550"/><path d="M34 130V64H265V118M281 130V64H515V118"/></g>
+<g fill="#eef4f3" stroke="#087c73"><rect x="45" y="112" width="60" height="36" rx="6"/><rect x="295" y="112" width="60" height="36" rx="6"/></g>
+<g fill="#e1f6ee" stroke="#087c73"><rect x="125" y="108" width="110" height="44" rx="6"/></g>
+<g fill="#fff1de" stroke="#e77250"><rect x="375" y="108" width="110" height="44" rx="6"/></g>
+<g fill="white" stroke="#087c73" stroke-width="1.8"><circle cx="265" cy="130" r="12"/><circle cx="515" cy="130" r="12"/></g>
+<g font-size="13" fill="#172d33" text-anchor="middle"><text x="75" y="134">Norm</text><text x="325" y="134">Norm</text><text x="180" y="134">Self-attention</text><text x="430" y="134">Feed-forward</text><text x="265" y="135">+</text><text x="515" y="135">+</text><text x="16" y="134">x</text><text x="572" y="134">out</text></g>
+<g font-size="12" fill="#506769" text-anchor="middle"><text x="275" y="52">residual paths carry x forward unchanged</text><text x="180" y="174">mixes information across positions</text><text x="430" y="174">transforms each position</text></g>
+<g font-size="12" fill="#c0532a" text-anchor="middle"><text x="180" y="198">Qwen4: Gated DeltaNet or QSA</text><text x="430" y="198">Qwen4: mixture of experts</text></g></svg>
+<figcaption>A pre-norm decoder layer. Qwen4 keeps this two-sublayer rhythm in all 40 layers but replaces the mixer, the feed-forward block and the single residual path.</figcaption></figure>
+<p>Three further pieces complete the picture.</p>
+<ul><li><strong>Multiple heads.</strong> Splitting the width into several smaller attention <strong>heads</strong> lets one layer run independent lookups, for example one tracking syntax and another tracking an entity.</li>
+<li><strong>Position.</strong> For a fixed query, permuting the key–value pairs together with their mask entries leaves the weighted average unchanged. Shuffling only the keys would attach the scores to different values. The original paper added fixed sinusoidal position vectors. Today most LLMs use <a href="https://arxiv.org/abs/2104.09864">rotary position embedding</a> (RoPE), which rotates queries and keys so their dot product depends on relative distance.</li>
+<li><strong>Decoder-only and causal masking.</strong> The original model had an encoder and a decoder for translation. GPT-style models (2018 onward) keep only a decoder stack and add a <strong>causal mask</strong> so each position attends only to itself and earlier positions.</li></ul>
+<p>A causal Transformer can predict all 3,999 internal next-token targets in a 4,000-token document in parallel. Each position sees only its prefix. A following token, such as an end-of-document marker, supplies a target for the final position. This is called <strong>teacher forcing</strong>, because the model is fed the true previous tokens rather than its own guesses. Parallel training on GPUs is the main reason Transformers displaced RNNs.</p>
+
+<h2 id="kv-cache">Generation, the KV cache and quadratic cost</h2>
+<p>During generation, a new token’s query must be compared with the keys of every earlier token. Those keys and values never change once computed, so servers store them in a <strong>KV cache</strong> and compute only the new token’s row. That trades arithmetic for memory. Per token, the cache holds 2 (K and V) × layers × KV heads × head width × bytes per number.</p>
+<p>Processing the prompt itself, the <strong>prefill</strong>, compares every position with every earlier one, so it grows as O(L²). <a href="https://arxiv.org/abs/2205.14135">FlashAttention</a> made that computation far faster by never writing the full score matrix to slow memory, but it does not change the count of comparisons. Move the slider to see how a hypothetical dense model scales.</p>
+<figure id="cost-lab">
+<label>Context length <output id="cost-l-v"></output><input id="cost-l" type="range" min="10" max="20" step="1" value="13"></label>
+<table><thead><tr><th>Quantity</th><th>Value</th><th>Grows as</th></tr></thead><tbody>
+<tr><td>Causal score pairs, per head per layer</td><td id="cost-pairs"></td><td>L²</td></tr>
+<tr><td>Dense KV cache, 40 layers × 8 KV heads × 128 wide, BF16</td><td id="cost-kv"></td><td>L</td></tr>
+<tr><td>Same with 32 KV heads, no sharing</td><td id="cost-mha"></td><td>L</td></tr>
+<tr><td>Recurrent state, 40 layers × 32 heads × 128 × 128, FP32</td><td id="cost-rnn"></td><td>constant</td></tr></tbody></table>
+<figcaption>An illustrative model, not Qwen4. See <a href="inference.html#memory">Inference &amp; MTP</a> for Qwen4’s own million-token budget.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ const bytes=b=>b>=2**30?(b/2**30).toFixed(1)+' GiB':b>=2**20?(b/2**20).toFixed(1)+' MiB':(b/2**10).toFixed(0)+' KiB'
+ function cost(){
+  const L=2**+el('cost-l').value
+  el('cost-l-v').value=L.toLocaleString('en-US')+' tokens'
+  const pairs=L*(L+1)/2
+  el('cost-pairs').textContent=pairs>=1e9?(pairs/1e9).toFixed(1)+' billion':pairs.toLocaleString('en-US')
+  el('cost-kv').textContent=bytes(L*2*40*8*128*2)
+  el('cost-mha').textContent=bytes(L*2*40*32*128*2)
+  el('cost-rnn').textContent=bytes(40*32*128*128*4)
+ }
+ el('cost-l').oninput=cost
+ cost()
+}
+</script>
+<p>Sharing keys and values among several query heads shrinks the cache. <a href="https://arxiv.org/abs/1911.02150">Multi-query attention</a> shares one key/value head among all queries. <a href="https://arxiv.org/abs/2305.13245">Grouped-query attention</a> (GQA) is the compromise most models use, sharing within groups.</p>
+<p class="seen"><b>In Qwen4</b>Each <a href="qsa.html#qsa-index">sparse-attention layer</a> uses GQA with 16 query heads and 2 key/value heads.</p>
+
+<h2 id="efficient">Three escape routes from quadratic cost</h2>
+<p>By the early 2020s, long contexts made attention’s growth the central problem. Three families of answers emerged, and Qwen4 uses two of them together.</p>
+<h3 id="sparse-route">1. Look at fewer positions: sparse attention</h3>
+<p>If each query attends to a chosen subset of keys, cost depends on the subset size. Early designs fixed the pattern in advance: local windows, strided positions, a few global tokens, as in the <a href="https://arxiv.org/abs/1904.10509">Sparse Transformer</a> (2019) and <a href="https://arxiv.org/abs/2004.05150">Longformer</a> (2020). Fixed patterns can miss a crucial far-away token. Later designs let the model <em>choose</em>. A cheap scorer ranks blocks of keys, and full attention reads only the winners. DeepSeek’s <a href="https://arxiv.org/abs/2502.11089">Native Sparse Attention</a> (2025) and the DeepSeek Sparse Attention used in DeepSeek-V3.2 are examples.</p>
+<h3 id="linear-route">2. Compress the past: linear attention and recurrence</h3>
+<p><a href="https://arxiv.org/abs/2006.16236">Katharopoulos and colleagues (2020)</a> showed how linear attention can run as a recurrence. To see the algebra, take a simplified version with no softmax or normalization. Each past value gets a weight equal to its key’s dot product with the query. Regrouping the sum lets us update a <a href="math.html#memory-matrix">matrix memory</a> once per token.</p>
+<div class="equation">Σ<sub>j≤t</sub> (qᵀk<sub>j</sub>) v<sub>j</sub> = (Σ<sub>j≤t</sub> k<sub>j</sub>v<sub>j</sub>ᵀ)ᵀ q = S<sub>t</sub>ᵀq<br>S₀ = 0, &nbsp; S<sub>t</sub> = S<sub>t−1</sub> + k<sub>t</sub>v<sub>t</sub>ᵀ</div>
+<p>The rows index key coordinates and the columns index value coordinates. See <a href="math.html#orientation">why a 128 × 128 memory can hide a transpose error</a>.</p>
+<p>Plain addition only accumulates, so old associations pile up and interfere. Three refinements followed.</p>
+<ul><li><strong>Decay.</strong> Multiply the old state by a gate before adding, so stale content fades. Gated linear attention and the selective state-space models <a href="https://arxiv.org/abs/2312.00752">Mamba</a> (2023) and Mamba-2 (2024) use data-dependent decay.</li>
+<li><strong>The delta rule.</strong> <a href="https://arxiv.org/abs/2102.11174">Schlag, Irie and Schmidhuber (2021)</a> treated the state as fast weights, revised per token. Instead of adding v, first ask what the memory currently predicts for key k and write a fraction β of the error, v − Sᵀk, using S′ = S + β k(v − Sᵀk)ᵀ. That corrects an association instead of piling on another. <a href="https://arxiv.org/abs/2406.06484">Yang and colleagues (2024)</a> showed how to train this DeltaNet in parallel on GPUs.</li>
+<li><strong>Both at once.</strong> The <a href="https://arxiv.org/abs/2412.06464">Gated DeltaNet</a> paper (2024) combined decay with the delta rule. Decay clears memory quickly when the topic changes. The delta rule makes targeted corrections.</li></ul>
+<details><summary>Worked example · Linear attention computed two ways</summary><p>Take keys k₁ = [1, 0], k₂ = [0, 1] with values v₁ = 5 and v₂ = 2, and query q = [0.6, 0.8]. As attention without softmax, the scores are q·k₁ = 0.6 and q·k₂ = 0.8, so the read is 0.6 × 5 + 0.8 × 2 = 4.6. As a recurrence, S = 5k₁ + 2k₂ = [5, 2]ᵀ and Sᵀq = 3 + 1.6 = 4.6. Same answer, but the recurrent form stores two numbers no matter how many tokens have been written.</p></details>
+<h3 id="hybrid-route">3. Mix them: hybrid stacks</h3>
+<p>A fixed-size memory cannot keep an exact copy of every token. Retrieval of a single forgotten detail, such as a serial number, needs some layer that can still address individual positions. Hybrid models interleave many cheap recurrent layers with a few attention layers. <a href="https://arxiv.org/abs/2403.19887">Jamba</a> (2024) mixed Mamba and attention. The Qwen team’s Qwen3-Next models (2025) placed one gated attention layer after every three Gated DeltaNet layers.</p>
+<p class="seen"><b>In Qwen4</b>The decoder repeats <a href="index.html#layers">three Gated DeltaNet layers and one Qwen Sparse Attention layer</a> ten times. Recurrence carries the gist cheaply, and sparse attention retrieves exact tokens from the selected blocks.</p>
+
+<h2 id="moe">Conditional computation: mixture of experts</h2>
+<p>A separate thread asked a different question: must every parameter process every token? A <strong>mixture of experts</strong> (MoE) replaces one feed-forward block with many smaller ones, the <strong>experts</strong>, plus a <strong>router</strong> that scores them and sends each token to a few. Total parameters can grow while the arithmetic per token stays small. Qwen4’s 35B-A3B label counts about 35 billion main parameters, with roughly 3 billion active per token. The <a href="reference.html#parameters">storage budget</a> also includes about 20 billion n-gram parameters and another 2 billion for the draft module in the model card’s accounting.</p>
+<table><thead><tr><th>Year</th><th>Work</th><th>Idea it added</th></tr></thead><tbody>
+<tr><td>1991</td><td>Jacobs, Jordan, Nowlan and Hinton</td><td>A learned gate mixes specialized networks</td></tr>
+<tr><td>2017</td><td><a href="https://arxiv.org/abs/1701.06538">Shazeer et al.</a></td><td>Sparse top-k routing inside a large network</td></tr>
+<tr><td>2020</td><td><a href="https://arxiv.org/abs/2006.16668">GShard</a></td><td>Experts spread across devices in Transformers</td></tr>
+<tr><td>2021</td><td><a href="https://arxiv.org/abs/2101.03961">Switch Transformer</a></td><td>Top-1 routing and a load-balancing loss</td></tr>
+<tr><td>2024</td><td><a href="https://arxiv.org/abs/2401.04088">Mixtral</a></td><td>Top-2 of 8 experts in an open model</td></tr>
+<tr><td>2024</td><td><a href="https://arxiv.org/abs/2401.06066">DeepSeekMoE</a></td><td>Many fine-grained experts plus always-on shared experts</td></tr></tbody></table>
+<p>The recurring difficulty is balance. If the router favors a few experts, they become overloaded and the rest never learn. Auxiliary losses, capacity limits and bias adjustments all exist to keep traffic spread out.</p>
+<p class="seen"><b>In Qwen4</b>Each layer has <a href="experts.html#router">256 routed experts, picks 8, and adds 1 shared expert</a>, in the fine-grained style.</p>
+
+<h2 id="wider">Wider residual paths and returning memories</h2>
+<p>Two more threads complete the lineage. First, the residual path itself. Since <a href="https://arxiv.org/abs/1512.03385">ResNet</a>, almost every deep network carries one residual vector per position. <a href="https://arxiv.org/abs/2409.19606">Hyper-Connections</a> (2024) proposed several parallel residual streams with learned connections between them, giving the network more room to route information across depth.</p>
+<p>Second, lookup tables. A neural network has to <em>reconstruct</em> a common phrase such as “New York” from its pieces in early layers. <a href="https://arxiv.org/abs/2601.07372">Engram</a> (2026) proposed giving the model a large hashed table of n-gram embeddings that it can simply fetch and gate, freeing computation for harder work.</p>
+<p>Finally, two ideas change how text is produced. <a href="https://arxiv.org/abs/2211.17192">Speculative decoding</a> (2022) has a cheap draft propose several tokens and the full model check them at once. <a href="https://arxiv.org/abs/2404.19737">Multi-token prediction</a> (2024) trains the model to predict more than one future token, which can supply that draft.</p>
+
+<h2 id="lineage-map">Borrowed and new: a map of Qwen4’s parts</h2>
+<p>Read this table as the bridge from history to the chapters. The last column describes Qwen4’s version as this guide presents it from the model card, configuration and reference code.</p>
+<table><thead><tr><th>Component</th><th>Problem it addresses</th><th>Builds on</th><th>Qwen4’s version</th></tr></thead><tbody>
+<tr><td><a href="tokens.html">Byte-level BPE</a></td><td>Turning any text into a finite vocabulary</td><td>BPE, inherited from Qwen3.5</td><td>248,320 IDs including chat and vision control tokens</td></tr>
+<tr><td><a href="vision.html">Vision encoder</a></td><td>Images of any size as token rows</td><td>ViT, NaViT, Qwen2-VL M-RoPE</td><td>27 blocks on 16-pixel patches, 2 × 2 merge into decoder rows</td></tr>
+<tr><td><a href="streams.html">Gated residual streams</a></td><td>Routing information across depth</td><td>ResNet, pre-norm, Hyper-Connections</td><td><span class="badge novel">Distinctive</span>Four streams share one sublayer computation, with gated reads and writes</td></tr>
+<tr><td><a href="ple.html">N-gram embeddings</a></td><td>Reconstructing familiar phrases</td><td>N-gram models, hashing, Engram</td><td><span class="badge novel">Distinctive</span>A large hashed table injected only at layer 2</td></tr>
+<tr><td><a href="delta.html">Gated DeltaNet</a></td><td>Long context at constant memory</td><td>Linear attention, fast weights, delta rule, Mamba-style decay</td><td>30 of 40 layers, 32 value heads of 128 × 128 state</td></tr>
+<tr><td><a href="qsa.html">Qwen Sparse Attention</a></td><td>Exact retrieval without dense cost</td><td>Attention, RoPE, GQA, NSA and DSA, output gating</td><td><span class="badge novel">New</span>Ranks four-token blocks, then reads up to 2,048 selected positions plus the newest partial block</td></tr>
+<tr><td><a href="experts.html">Mixture of experts</a></td><td>More capacity per FLOP</td><td>Sparsely gated MoE, Switch, DeepSeekMoE, SwiGLU</td><td>256 routed experts, top-8, plus 1 shared</td></tr>
+<tr><td><a href="output.html">Output &amp; training</a></td><td>Learning to predict, then to assist</td><td>Cross-entropy, AdamW, instruction tuning, RL with verifiable rewards</td><td>Untied output matrix, reasoning-effort settings</td></tr>
+<tr><td><a href="inference.html">Inference &amp; MTP</a></td><td>Fast generation</td><td>KV caching, paged memory, speculative decoding, MTP</td><td>One MTP draft layer, hybrid-state rollback</td></tr></tbody></table>
+<p class="math-note">“New” and “Distinctive” follow the Qwen team’s own description summarized in the <a href="index.html#lineage">overview</a>. The overall novelty lies as much in the combination as in any single part.</p>
+<details><summary>Check yourself · Why did Transformers replace RNNs if RNNs are cheaper per generated token?</summary><p>Training cost dominated. A Transformer processes all positions of a training sequence in parallel, so GPUs stay busy. An RNN must step through positions in order. Attention also gives direct access to any earlier token instead of relying on a compressed state. Hybrids like Qwen4 try to keep the RNN’s cheap generation while recovering parallel training and exact retrieval.</p></details>
+<details><summary>Check yourself · What does the delta rule do that plain linear attention does not?</summary><p>Plain addition writes kvᵀ each time, so repeating an identical pair doubles its contribution. With a unit key and no decay, the delta rule gives S′ᵀk = (1 − β) Sᵀk + βv. If the old prediction is 10 and the target is 20, β = 0.5 gives 15. A full write (β = 1) gives 20. <a href="delta.html#delta-rule">Qwen4 first decays the memory</a>, so the correction starts from the decayed prediction.</p></details>
+<p>Next, <a href="systems.html">Hardware &amp; scale</a> explains why bytes and bandwidth, not just arithmetic, shape these choices.</p>

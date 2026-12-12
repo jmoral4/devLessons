@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Numbers, chips and scale · Model Anatomy</title><link rel="stylesheet" href="guide.css"><link rel="icon" href="mark.svg">
+<script src="search.js" defer></script><script src="guide.js" defer></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><button id="menu" aria-label="Toggle chapters" aria-expanded="false">☰</button>
+<a class="brand" href="index.html"><img src="mark.svg" alt="">Model Anatomy</a><span class="model">Qwen4-35B-A3B</span>
+<button id="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search guide<kbd>/</kbd></button>
+<a class="sources" href="reference.html#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Sources</a></header>
+<nav aria-label="Chapters"><small>Start here</small><a href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"/></svg>Overview</a><a href="primer.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12v5H3zM3 14h7v5H3zM14 16h7m-3-3 3 3-3 3"/></svg>One prediction</a><small>Foundations</small><a href="math.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5H6l6 7-6 7h12"/></svg>Math toolkit</a><a href="networks.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/><path d="M7 7h3.5M7 17h3.5M7 8l3.7 3.3M7 16l3.7-3.3M13.5 5l3.8 6M13.5 12h3.5M13.5 19l3.8-6"/></svg>Neural networks</a><a href="sequences.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="5" height="6" rx="1"/><rect x="9.5" y="9" width="5" height="6" rx="1"/><rect x="17" y="9" width="5" height="6" rx="1"/><path d="M4.5 9V6h15v3M7 12h2.5M14.5 12H17"/></svg>Sequence models</a><a href="systems.html" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Hardware & scale</a><small>Inputs</small><a href="tokens.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M12 5v15M8 20h8"/></svg>Tokens & embeddings</a><a href="vision.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Images & video</a><small>Decoder</small><a href="streams.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h5c6 0 2 14 8 14h5M3 19h5c6 0 2-14 8-14h5M3 12h18"/></svg>Gated residuals</a><a href="ple.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 6 21M18 3l-3 18M4 9h17M3 15h17"/></svg>N-gram embeddings</a><a href="delta.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>Gated DeltaNet</a><a href="qsa.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="19" r="1.25" fill="currentColor"/><circle cx="12" cy="12" r="1.25" fill="currentColor"/><circle cx="12" cy="19" r="1.25" fill="currentColor"/><circle cx="19" cy="19" r="1.25" fill="currentColor"/></svg>Sparse attention</a><a href="experts.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5M5 17v-5h14v5M12 12v5"/><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Mixture of experts</a><small>Generation</small><a href="output.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m5 11V4m5 16v-7m5 7V7"/></svg>Prediction & training</a><a href="inference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Inference & MTP</a><small>Appendix</small><a href="reference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Model reference</a></nav><main id="content" class="lesson"><div class="eyebrow">Foundations 4 of 4</div><h1>Numbers, chips and scale</h1><p class="lead">Many of Qwen4’s design choices only make sense once you know what is expensive on real hardware. A GPU can multiply numbers far faster than it can fetch them. A parameter costs a number of bytes that depends on its format. A model’s life runs from trillions of training tokens to a single chat reply. This page supplies the arithmetic behind those facts.</p>
+
+<h2 id="counting">Counting parameters and bytes</h2>
+<p>Model names count parameters in billions: 35B means about 35 × 10⁹ numbers. Memory is parameters times bytes per parameter. At two bytes each, 35B parameters need 70 × 10⁹ bytes.</p>
+<p>Watch the units. Storage vendors use decimal gigabytes, 1 GB = 10⁹ bytes. Operating systems and GPU tools often use binary gibibytes, 1 GiB = 2³⁰ = 1,073,741,824 bytes. The same 70 × 10⁹ bytes is 70 GB but only 65.2 GiB. This guide uses MiB and GiB when it gives exact memory sizes.</p>
+<figure id="mem-lab">
+<div class="lab-row">
+<label>Parameters, billions<input id="mem-params" type="number" min="0.1" max="2000" step="0.1" value="35"></label>
+<label>Format <select id="mem-fmt"><option value="4">FP32 · 4 bytes</option><option value="2" selected>BF16 · 2 bytes</option><option value="1">FP8 · 1 byte</option><option value="0.5625">NVFP4 · 4.5 bits with scales</option><option value="0.5">INT4 · 4 bits</option></select></label>
+</div>
+<div class="lab-out" aria-live="polite"><p id="mem-out"></p><p id="mem-gpu"></p></div>
+<figcaption>Weights only. Activations, caches, and for training, gradients and optimizer state, come on top.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ function mem(){
+  const p=Math.max(0,+el('mem-params').value||0)*1e9,b=p*+el('mem-fmt').value
+  el('mem-out').textContent=(b/1e9).toFixed(1)+' GB = '+(b/2**30).toFixed(1)+' GiB of weights'
+  el('mem-gpu').textContent='That fills about '+(b/(80*1e9)).toFixed(2)+' × 80 GB accelerators before any other data.'
+ }
+ el('mem-params').oninput=el('mem-fmt').onchange=mem
+ mem()
+}
+</script>
+<p class="seen"><b>In Qwen4</b><a href="reference.html#parameters">Model reference</a> breaks 35B down by component. The <a href="ple.html#ple-offload">n-gram table</a> is large enough that it is designed to live in host RAM rather than on the GPU.</p>
+
+<h2 id="floats">Floating-point formats</h2>
+<p>A floating-point number stores a <strong>sign</strong>, an <strong>exponent</strong> that sets the scale and a <strong>mantissa</strong> that sets the precision within that scale. More exponent bits give range. More mantissa bits give finer steps. Fewer total bits mean less memory and faster movement.</p>
+<figure><svg viewBox="0 0 600 190" role="img" aria-label="Bit layouts. FP32 has 1 sign, 8 exponent and 23 mantissa bits. BF16 has 1, 8 and 7. FP16 has 1, 5 and 10. FP8 E4M3 has 1, 4 and 3. FP4 E2M1 has 1, 2 and 1.">
+<g font-size="12.5" fill="#172d33"><text x="10" y="31">FP32</text><text x="10" y="66">BF16</text><text x="10" y="101">FP16</text><text x="10" y="136">FP8 E4M3</text><text x="10" y="171">FP4 E2M1</text></g>
+<g fill="#ffb595"><rect x="100" y="15" width="15" height="22"/><rect x="100" y="50" width="15" height="22"/><rect x="100" y="85" width="15" height="22"/><rect x="100" y="120" width="15" height="22"/><rect x="100" y="155" width="15" height="22"/></g>
+<g fill="#8ee0c8"><rect x="115" y="15" width="120" height="22"/><rect x="115" y="50" width="120" height="22"/><rect x="115" y="85" width="75" height="22"/><rect x="115" y="120" width="60" height="22"/><rect x="115" y="155" width="30" height="22"/></g>
+<g fill="#e8f3ef"><rect x="235" y="15" width="345" height="22"/><rect x="235" y="50" width="105" height="22"/><rect x="190" y="85" width="150" height="22"/><rect x="175" y="120" width="45" height="22"/><rect x="145" y="155" width="15" height="22"/></g>
+<g font-size="12" fill="#172d33" text-anchor="middle"><text x="175" y="30">8 exponent</text><text x="407" y="30">23 mantissa</text><text x="175" y="65">8 exponent</text><text x="287" y="65">7 mantissa</text><text x="152" y="100">5 exp</text><text x="265" y="100">10 mantissa</text><text x="145" y="135">4 exp</text><text x="197" y="135">3</text><text x="130" y="170">2</text><text x="152" y="170">1</text></g>
+<g font-size="12" fill="#506769"><text x="360" y="66">range of FP32, coarse steps</text><text x="360" y="101">finer steps, max 65,504</text><text x="240" y="136">per-tensor or block scaling</text><text x="180" y="171">16 bit patterns; NVFP4 adds a scale per 16 numbers</text></g></svg>
+<figcaption>Orange is the sign bit, green the exponent, pale the mantissa. Widths are to scale.</figcaption></figure>
+<p>BF16 is the workhorse of LLM training and inference because it keeps FP32’s exponent range, so values rarely overflow, while halving the bytes. The price is precision. Near 1, BF16 can represent 1 and 1.0078125 but nothing in between, so 1.003 rounds to 1. Small updates added to large weights can vanish, which is why some training recipes keep a higher-precision master copy of the weights, a scheme called <a href="https://arxiv.org/abs/1710.03740">mixed-precision training</a>.</p>
+<p>Low-bit formats often benefit from scaling. The best choice depends on the format and the spread of the data. FP8 E4M3 can share <a href="https://docs.nvidia.com/deeplearning/transformer-engine-releases/release-2.16/user-guide/features/low_precision_training/fp8_current_scaling/fp8_current_scaling.html">one scale across a tensor</a> or use <a href="https://docs.nvidia.com/deeplearning/transformer-engine/features/low_precision_training/fp8_blockwise_scaling/fp8_blockwise_scaling.html">separate scales for blocks</a>. <strong>Block scaling</strong> stores a shared scale factor for each small group of numbers and a few bits per number relative to it. <strong>Quantization</strong> converts trained weights or caches to such a format, potentially trading accuracy for large savings. Quantization-aware training exposes the model to the rounding while it learns, so it adapts.</p>
+<p class="seen"><b>In Qwen4</b><a href="inference.html#memory">Inference &amp; MTP</a> shows the exact bit layouts, and how a 4-bit cache format shrinks a million-token context.</p>
+
+<h2 id="flops">Counting arithmetic</h2>
+<p>From the <a href="math.html#matrices">math toolkit</a>: multiplying [m, n] by [n, p] costs 2mnp floating-point operations (FLOPs). Applying a weight matrix to one token touches each weight once with one multiply and one add, so a forward pass costs about <strong>2 FLOPs per active parameter per token</strong>. Attention adds a term that grows with context length.</p>
+<p>Training also runs a backward pass that costs roughly twice the forward pass, giving the widely used estimate <strong>training FLOPs ≈ 6 × N × D</strong> for N active parameters and D training tokens.</p>
+<div class="equation">Forward, 3B active parameters: 2 × 3 × 10⁹ = 6 GFLOP per token<br>Training, 3B active × 10 trillion tokens: 6 × 3 × 10⁹ × 10¹³ = 1.8 × 10²³ FLOP</div>
+<p>At 40% utilization of a 989 TFLOP/s accelerator, that training budget takes about 4.5 × 10⁸ GPU-seconds, or about 2.6 days on 2,048 GPUs. These are illustrative numbers, since the guide does not state Qwen4’s training token count. The key lesson is that a mixture of experts pays training and inference arithmetic on <em>active</em> parameters while storing all of them.</p>
+
+<h2 id="gpu">What a GPU is good at</h2>
+<p>A GPU can keep thousands of threads in flight. NVIDIA streaming multiprocessors (SMs) schedule threads in <a href="https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/advanced-kernel-programming.html">warps of 32</a>. Warps run independently. Within a warp, threads work most efficiently when they follow the same instruction path. Threads in a block can share fast on-chip memory. <strong>Tensor Cores</strong> inside each SM multiply small matrix tiles in a single instruction, which is where nearly all the FLOPs of an LLM come from. A program launched on the GPU is a <strong>kernel</strong>. A general matrix multiply kernel is a <strong>GEMM</strong>.</p>
+<p>The catch is memory. Data lives in a hierarchy, and every level down is larger and slower:</p>
+<table><thead><tr><th>Level</th><th>Typical size</th><th>Bandwidth, H100-class</th></tr></thead><tbody>
+<tr><td>Registers &amp; shared memory (SRAM), on each SM</td><td>Hundreds of KB per SM</td><td>Highest, on chip</td></tr>
+<tr><td>L2 cache</td><td>Tens of MB</td><td>On chip</td></tr>
+<tr><td>High-bandwidth memory (HBM)</td><td>80 GB or more</td><td>About 3.35 TB/s</td></tr>
+<tr><td>Another GPU over NVLink</td><td>Its own HBM</td><td>About 900 GB/s total</td></tr>
+<tr><td>Host RAM over PCIe 5.0</td><td>Hundreds of GB to TB</td><td>About 64 GB/s each way</td></tr></tbody></table>
+<p>Fast kernels load a tile of data from HBM into SRAM once, do as much arithmetic as possible on it, and write back only the result. Combining several operations into one kernel so intermediate results never leave the chip is <strong>kernel fusion</strong>. <a href="https://arxiv.org/abs/2205.14135">FlashAttention</a> applied that idea to attention and is the canonical example of an <strong>IO-aware</strong> algorithm.</p>
+<p class="seen"><b>In Qwen4</b>The <a href="delta.html#delta-chunk">chunkwise DeltaNet algorithm</a> exists to turn a sequential recurrence into Tensor Core GEMMs. The <a href="qsa.html#qsa-hardware">QSA hardware section</a> and <a href="ple.html#ple-offload">n-gram prefetching</a> are about moving fewer bytes.</p>
+
+<h2 id="roofline">Compute-bound or memory-bound?</h2>
+<p>Compare arithmetic to data movement with <strong>arithmetic intensity</strong>, FLOPs performed per byte moved from HBM. Divide peak arithmetic throughput by memory bandwidth. On an <a href="https://www.nvidia.com/en-us/data-center/h100/">NVIDIA H100 SXM</a> with 3.35 TB/s, the rounded dense BF16 peak of 989 TFLOP/s gives about 295 FLOPs per byte. Native FP8 raises the dense peak to 1,979 TFLOP/s and the threshold to about 591 FLOPs per byte. NVIDIA’s starred figures include structured sparsity. That threshold is the <strong>ridge point</strong>. Below it, the chip waits on memory. This picture is the <strong>roofline model</strong>.</p>
+<p>Generating one token for one user reads every active weight once and does 2 FLOPs per weight. In BF16 that is 2 FLOPs per 2 bytes, an intensity of 1, nearly 300 times below the ridge. Decoding a single sequence is memory-bound. Serving many sequences together reuses each weight read across the whole batch.</p>
+<figure id="roof-lab">
+<div class="lab-row">
+<label>Sequences decoded together <output id="rf-b-v"></output><input id="rf-b" type="range" min="0" max="10" step="1" value="0"></label>
+<label>Weights and compute <select id="rf-fmt">
+<option value="2" data-bytes="2" data-peak="989">BF16 weights and compute</option>
+<option value="1" data-bytes="1" data-peak="1979">FP8 weights and compute</option>
+<option value="w8" data-bytes="1" data-peak="989">FP8 weights → BF16 compute</option>
+<option value="0.5" data-bytes="0.5" data-peak="989">INT4 raw → BF16 compute</option>
+<option value="0.5625" data-bytes="0.5625" data-peak="989">NVFP4 scaled → BF16 compute</option>
+</select></label>
+</div>
+<div class="lab-out" aria-live="polite"><p id="rf-int"></p><p id="rf-time"></p></div>
+<figcaption>Ideal limits for a dense 3-billion-parameter model on H100 SXM. Each batch reads the weights once. The estimate omits activation and cache traffic, conversion costs and kernel overhead. Native FP8 uses FP8 activations too. Weight-only modes assume conversion to BF16 on chip. Expert routing can reduce reuse.</figcaption>
+</figure>
+<p>Try 256 sequences and switch between the two FP8 modes. Both move the same weight bytes. Only native FP8 raises the compute ceiling. The faster arithmetic makes memory bandwidth the limiting factor here.</p>
+<p>Raw INT4 counts just the packed bits. The <a href="https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference">NVFP4</a> storage example adds an 8-bit scale per 16 weights, giving 4 + 8/16 = 4.5 bits per weight. We omit per-tensor scales and padding. Native NVFP4 arithmetic arrived with Blackwell. The H100 example models storage savings with BF16 arithmetic.</p>
+
+<script>
+{
+ const el=id=>document.getElementById(id),P=3e9,BW=3.35e12
+ function roof(){
+  const mode=el('rf-fmt').selectedOptions[0].dataset,peak=Number(mode.peak)*1e12
+  const b=2**+el('rf-b').value,bytes=P*Number(mode.bytes),flops=2*P*b,ai=flops/bytes
+  const t=Math.max(bytes/BW,flops/peak),bound=bytes/BW>=flops/peak?'memory-bound':'compute-bound'
+  el('rf-b-v').value=b
+  el('rf-int').textContent='Peak '+Number(mode.peak).toLocaleString('en-US')+' TFLOP/s. Intensity '+Number(ai.toFixed(2))+' FLOP/byte vs ridge '+Math.round(peak/BW)+' FLOP/byte. The model is '+bound+'.'
+  el('rf-time').textContent='Ideal step time ≈ '+(1e3*t).toFixed(3)+' ms. Throughput ceiling ≈ '+Math.round(b/t).toLocaleString('en-US')+' tokens/s in total, '+Math.round(1/t).toLocaleString('en-US')+' per sequence.'
+ }
+ el('rf-b').oninput=el('rf-fmt').onchange=roof
+ roof()
+}
+</script>
+<p>During prefill, dense projections can reuse weights across thousands of prompt rows. In the weight-only model above, 10,000 BF16 rows give 10,000 FLOPs per byte, well above the ridge. Large projections are often compute-bound, while attention, routing and communication can face different bottlenecks. The balance depends on prompt length, hardware and implementation.</p>
+<p class="seen"><b>In Qwen4</b><a href="inference.html#roofline">Inference &amp; MTP</a> applies the roofline to Qwen4’s real active weights, caches and recurrent state.</p>
+
+<h2 id="parallel">Splitting work across devices</h2>
+<p>When a model or its training run does not fit on one accelerator, the work is split. Most large runs combine several of these.</p>
+<table><thead><tr><th>Strategy</th><th>What is split</th><th>Communication</th></tr></thead><tbody>
+<tr><td>Data parallel</td><td>The batch. Each device holds a full copy and averages gradients</td><td>All-reduce of gradients each step</td></tr>
+<tr><td>Sharded data parallel (ZeRO, FSDP)</td><td>Weights, gradients and optimizer state, gathered when needed</td><td>Gathers and reductions per layer</td></tr>
+<tr><td>Tensor parallel</td><td>Individual matrices, by rows or columns</td><td>Within every layer, needs fast links</td></tr>
+<tr><td>Pipeline parallel</td><td>Groups of layers, like an assembly line</td><td>Activations between stages</td></tr>
+<tr><td>Expert parallel</td><td>The experts of an MoE layer</td><td>All-to-all: tokens travel to their experts and back</td></tr>
+<tr><td>Context parallel</td><td>Positions of one very long sequence</td><td>Keys, values or states between devices</td></tr></tbody></table>
+<p class="seen"><b>In Qwen4</b><a href="experts.html#moe-systems">Mixture of experts</a> describes grouped GEMMs and expert parallelism. <a href="output.html#backprop-optim">Prediction &amp; training</a> counts training memory per parameter.</p>
+
+<h2 id="lifecycle">How an LLM is made</h2>
+<p>A released chat model is the product of several training stages. Public reports for most frontier models, including Qwen4’s model card, describe the stages but not a reproducible recipe.</p>
+<ol><li><strong>Pretraining.</strong> Next-token prediction on trillions of tokens of web text, books, code and other data, with a carefully tuned mixture. This stage consumes most of the compute and produces a <strong>base model</strong> that continues text but does not reliably follow instructions. A later phase often extends the context length with longer documents.</li>
+<li><strong>Supervised fine-tuning</strong> (SFT). Training on example conversations, computing the loss only on the assistant’s replies. The model learns the chat format, roles, tool-call syntax and instruction following.</li>
+<li><strong>Preference and reinforcement learning.</strong> <a href="https://arxiv.org/abs/2203.02155">RLHF</a> trains a reward model from human comparisons and optimizes replies against it. Reinforcement learning with verifiable rewards scores replies with checkers such as unit tests or exact math answers. <a href="https://arxiv.org/abs/2402.03300">GRPO</a> compares several sampled replies to the same prompt. Methods like <a href="https://arxiv.org/abs/2501.12948">DeepSeek-R1</a> showed this can teach long step-by-step reasoning.</li>
+<li><strong>Evaluation and release.</strong> Benchmarks, safety testing and, often, smaller models trained to imitate the large one, called <a href="https://arxiv.org/abs/1503.02531">distillation</a>.</li></ol>
+<p>How big should a model be for a given budget? <a href="https://arxiv.org/abs/2001.08361">Scaling-law</a> studies found that loss falls predictably as a power of parameters, data and compute. The <a href="https://arxiv.org/abs/2203.15556">Chinchilla</a> study suggested roughly 20 training tokens per parameter for the best loss per training FLOP. Modern models are usually trained on far more tokens than that, because a smaller model that has seen more data is cheaper to serve.</p>
+<p class="seen"><b>In Qwen4</b><a href="output.html#post">From completion to conversation</a> covers instruction tuning and reward-based training. The <a href="tokens.html#protocol">chat protocol</a> shows the special tokens SFT teaches.</p>
+
+<h2 id="model-card">Reading a model release</h2>
+<p>An open-weight release is a directory of files. Knowing what each holds lets you check a claim in this guide against the source.</p>
+<table><thead><tr><th>File</th><th>Holds</th></tr></thead><tbody>
+<tr><td>README / model card</td><td>Headline sizes, intended use, benchmarks and license</td></tr>
+<tr><td><a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">config.json</a></td><td>Architecture hyperparameters that code reads to build the network</td></tr>
+<tr><td>*.safetensors shards</td><td>The weights, as named tensors split across several files</td></tr>
+<tr><td>Tokenizer files</td><td>The vocabulary, merge ranks and special tokens</td></tr>
+<tr><td>Processor and template files</td><td>Chat formatting and image preprocessing</td></tr></tbody></table>
+<p>Many Hugging Face configs share key names for the same ideas. Exact names vary by model family, and Qwen4 adds its own keys, such as <code>output_gate_type</code>, for features other models lack.</p>
+<table><thead><tr><th>Concept</th><th>Common key</th><th>Qwen4, per this guide</th></tr></thead><tbody>
+<tr><td>Residual width d</td><td><code>hidden_size</code></td><td>2,048</td></tr>
+<tr><td>Decoder layers</td><td><code>num_hidden_layers</code></td><td>40</td></tr>
+<tr><td>Vocabulary rows</td><td><code>vocab_size</code></td><td>248,320</td></tr>
+<tr><td>Query and key/value heads</td><td><code>num_attention_heads</code>, <code>num_key_value_heads</code></td><td>16 and 2 in sparse-attention layers</td></tr>
+<tr><td>Experts and experts per token</td><td><code>num_experts</code>, <code>num_experts_per_tok</code></td><td>256 routed, 8 active, plus 1 shared</td></tr>
+<tr><td>Rotary base</td><td><code>rope_theta</code></td><td>10,000,000</td></tr>
+<tr><td>Shared input and output tables</td><td><code>tie_word_embeddings</code></td><td>Disabled</td></tr></tbody></table>
+<p>Code that runs the model, such as the Hugging Face Transformers implementation, vLLM or llama.cpp, reads these values. This guide links to the relevant lines where it can.</p>
+<details><summary>Check yourself · Why is single-user decoding slow even on a fast GPU?</summary><p>Each new token requires reading all active weights from HBM but performs only about 2 FLOPs per weight. At 2 bytes per weight the intensity is about 1 FLOP per byte, far below the roughly 295 needed to keep the Tensor Cores busy. Batching, smaller formats and speculative decoding all raise useful work per byte moved.</p></details>
+<details><summary>Check yourself · How many GiB do 35B BF16 parameters occupy?</summary><p>35 × 10⁹ × 2 = 7 × 10¹⁰ bytes. Divide by 2³⁰ to get about 65.2 GiB.</p></details>
+<p>That completes the foundations. Begin the Qwen4 chapters with <a href="tokens.html">Tokens &amp; embeddings</a>, and return to these pages whenever a chapter’s “Before you start” box points here.</p>
+
+<footer><a href="sequences.html"><small>← Previous</small>Sequence models</a><a href="tokens.html"><small>Next →</small>Tokens & embeddings</a></footer></main>
+<dialog aria-label="Search guide"><form method="dialog"><input id="query" type="search" placeholder="Search chapters, concepts and equations" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog></body></html>

@@ -51,6 +51,70 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('node:ass
     await page.click('#results a[href="delta.html#delta-stability"]')
     await page.waitForSelector('details[open] #delta-stability')
    }
+   if(f==='math.html'){
+    for(const [id,v] of [['sm-a','2'],['sm-b','1'],['sm-c','0'],['sm-t','1']])await page.locator('#'+id).fill(v)
+    assert.match(await page.innerText('#sm-bars'),/66\.5%/)
+    for(const [query,row,column] of [
+     ['1,0','[5, 7]','[5, 2]'],
+     ['0,1','[2, -1]','[7, -1]'],
+     ['0.6,0.8','[4.6, 3.4]','[8.6, 0.4]']
+    ]){
+     await page.selectOption('#memory-query',query)
+     assert.ok((await page.innerText('#memory-row')).includes(row))
+     assert.ok((await page.innerText('#memory-column')).includes(column))
+    }
+    await page.fill('#dot-aa','0')
+    await page.fill('#dot-ab','80')
+    assert.match(await page.innerText('#dot-res'),/positive alignment/)
+    await page.fill('#sh-n','2048')
+    await page.fill('#sh-p','256')
+    await page.fill('#sh-k','100')
+    assert.match(await page.innerText('#shape-out'),/undefined/)
+    assert.doesNotMatch(await page.innerText('#shape-cost'),/transpose/)
+    await page.fill('#sh-p','2048')
+    assert.match(await page.innerText('#shape-cost'),/transpose B for 100/)
+   }
+   if(f==='networks.html'){
+    await page.locator('#gd-lr').fill('0.5');await page.click('#gd-step')
+    assert.match(await page.innerText('#gd-state'),/w = 3\.000/)
+    await page.fill('#gd-lr','0.9')
+    await page.click('#gd-step')
+    assert.match(await page.innerText('#gd-state'),/w = 6\.200/)
+    assert.match(await page.innerText('#gd-factor'),/−0\.80 and the distance .* = 0\.80/)
+    await page.fill('#dp-n','40')
+    await page.fill('#dp-g','1.2')
+    assert.match(await page.innerText('#dp-plain'),/1469\.7716/)
+    for(const [slope,expected] of [['0','unchanged'],['0.2','1469.7716'],['-0.2','nearly vanishes'],['-1','cancels']]){
+     await page.fill('#dp-r',slope)
+     assert.ok((await page.innerText('#dp-res')).includes(expected))
+    }
+   }
+   if(f==='sequences.html'){
+    await page.selectOption('#ng-prev','bank')
+    assert.match(await page.innerText('#ng-bars'),/2\/3/)
+    await page.locator('#cost-l').fill('20')
+    assert.equal(await page.innerText('#cost-kv'),'160.0 GiB')
+   }
+   if(f==='systems.html'){
+    await page.fill('#mem-params','35')
+    assert.match(await page.innerText('#mem-out'),/65\.2 GiB/)
+    await page.locator('#rf-b').fill('0')
+    assert.match(await page.innerText('#rf-time'),/558 tokens\/s/)
+    await page.fill('#rf-b','8')
+    for(const [mode,intensity,ridge,bound,rate] of [
+     ['2',256,295,'memory','142,933'],
+     ['1',512,591,'memory','285,867'],
+     ['w8',512,295,'compute','164,833'],
+     ['0.5',1024,295,'compute','164,833'],
+     ['0.5625',910.22,295,'compute','164,833']
+    ]){
+     await page.selectOption('#rf-fmt',mode)
+     const label=await page.innerText('#rf-int')
+     assert.ok(label.includes(`Intensity ${intensity} FLOP/byte vs ridge ${ridge}`),label)
+     assert.ok(label.includes(bound+'-bound'),label)
+     assert.ok((await page.innerText('#rf-time')).includes(rate+' tokens/s'))
+    }
+   }
    if(f==='output.html'){
     await page.locator('#k').focus();await page.keyboard.press('Home');await page.click('#draw')
     assert.match(await page.innerText('#choice'),/Jun/)

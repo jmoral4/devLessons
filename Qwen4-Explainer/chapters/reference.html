@@ -61,9 +61,22 @@
 <table>
 <thead><tr><th>Term / Acronym</th><th>Meaning &amp; role in Qwen4-35B-A3B</th><th>Section</th></tr></thead>
 <tbody>
-<tr><td>Tensor</td><td>An array whose shape lists the size of each axis. One row holds the features for a position.</td><td><a href="primer.html#rows">Foundations</a></td></tr>
+<tr><td>Tensor</td><td>An array whose shape lists the size of each axis. One row holds the features for a position.</td><td><a href="math.html#tensors">Math · Shapes</a></td></tr>
 <tr><td>Softmax</td><td>Exponentiate scores and divide by their sum. The result is a distribution over the candidates.</td><td><a href="primer.html#attention-lab">Worked example</a></td></tr>
 <tr><td>Gradient</td><td>The slopes of a quantity such as loss with respect to the numbers we can change.</td><td><a href="primer.html#learning">Training step</a></td></tr>
+<tr><td>Outer product</td><td>k vᵀ, a matrix of rank at most one. Sums of outer products form a key–value memory.</td><td><a href="math.html#transpose">Math · Rank</a></td></tr>
+<tr><td>Logit</td><td>An unnormalized score. Softmax turns a vector of logits into probabilities.</td><td><a href="networks.html#loss">Networks · Loss</a></td></tr>
+<tr><td>Cross-entropy</td><td>The average −ln probability of each actual next token. The pretraining loss.</td><td><a href="networks.html#loss">Networks · Loss</a></td></tr>
+<tr><td>Backpropagation</td><td>The chain rule applied from the loss backward through every operation to get each gradient.</td><td><a href="networks.html#backprop">Networks · Backprop</a></td></tr>
+<tr><td>AdamW</td><td>Adam with decoupled weight decay. Stores two running averages per parameter.</td><td><a href="networks.html#optimizers">Networks · Optimizers</a></td></tr>
+<tr><td>Residual connection</td><td>x + F(x). The identity term keeps a gradient path open through many layers.</td><td><a href="networks.html#depth">Networks · Depth</a></td></tr>
+<tr><td>RNN</td><td>A network that carries a fixed-size hidden state from token to token.</td><td><a href="sequences.html#rnn">Sequences · RNN</a></td></tr>
+<tr><td>Linear attention</td><td>Attention without softmax, rewritten as a recurrence over a matrix state.</td><td><a href="sequences.html#efficient">Sequences · Efficient</a></td></tr>
+<tr><td>KV cache</td><td>Stored keys and values of earlier tokens so generation computes only the new row.</td><td><a href="sequences.html#kv-cache">Sequences · KV cache</a></td></tr>
+<tr><td>FLOP</td><td>One floating-point operation. A forward pass costs about 2 per active parameter per token.</td><td><a href="systems.html#flops">Systems · FLOPs</a></td></tr>
+<tr><td>BF16</td><td>16-bit float with FP32’s 8 exponent bits and 7 mantissa bits.</td><td><a href="systems.html#floats">Systems · Formats</a></td></tr>
+<tr><td>HBM / GEMM</td><td>High-bandwidth GPU memory; a general matrix-multiply kernel.</td><td><a href="systems.html#gpu">Systems · GPU</a></td></tr>
+<tr><td>Arithmetic intensity</td><td>FLOPs per byte moved. Below the ridge point a kernel is memory-bound.</td><td><a href="systems.html#roofline">Systems · Roofline</a></td></tr>
 <tr><td><strong>BPE</strong></td><td>Byte-Pair Encoding; 248,320-token vocabulary (248,044 ordinary + 276 control IDs) built by lowest-rank byte merges.</td><td><a href="tokens.html#bpe">Tokens · BPE</a></td></tr>
 <tr><td><strong>NaViT</strong></td><td>Native-resolution Vision Transformer; 27 blocks processing variable aspect-ratio grids without fixed square crops.</td><td><a href="vision.html#patches">Vision · Patches</a></td></tr>
 <tr><td><strong>M-RoPE</strong></td><td>Multimodal Rotary Position Embedding; interleaves 11 temporal, 11 height, and 10 width frequency pairs across 64 rotated coords.</td><td><a href="qsa.html#qsa-position">QSA · RoPE</a> · <a href="vision.html#fusion">Fusion</a></td></tr>

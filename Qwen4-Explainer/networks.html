@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How a network learns · Model Anatomy</title><link rel="stylesheet" href="guide.css"><link rel="icon" href="mark.svg">
+<script src="search.js" defer></script><script src="guide.js" defer></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><button id="menu" aria-label="Toggle chapters" aria-expanded="false">☰</button>
+<a class="brand" href="index.html"><img src="mark.svg" alt="">Model Anatomy</a><span class="model">Qwen4-35B-A3B</span>
+<button id="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search guide<kbd>/</kbd></button>
+<a class="sources" href="reference.html#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Sources</a></header>
+<nav aria-label="Chapters"><small>Start here</small><a href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"/></svg>Overview</a><a href="primer.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12v5H3zM3 14h7v5H3zM14 16h7m-3-3 3 3-3 3"/></svg>One prediction</a><small>Foundations</small><a href="math.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5H6l6 7-6 7h12"/></svg>Math toolkit</a><a href="networks.html" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="7" r="2"/><circle cx="5" cy="17" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/><path d="M7 7h3.5M7 17h3.5M7 8l3.7 3.3M7 16l3.7-3.3M13.5 5l3.8 6M13.5 12h3.5M13.5 19l3.8-6"/></svg>Neural networks</a><a href="sequences.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="9" width="5" height="6" rx="1"/><rect x="9.5" y="9" width="5" height="6" rx="1"/><rect x="17" y="9" width="5" height="6" rx="1"/><path d="M4.5 9V6h15v3M7 12h2.5M14.5 12H17"/></svg>Sequence models</a><a href="systems.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Hardware & scale</a><small>Inputs</small><a href="tokens.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M12 5v15M8 20h8"/></svg>Tokens & embeddings</a><a href="vision.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Images & video</a><small>Decoder</small><a href="streams.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h5c6 0 2 14 8 14h5M3 19h5c6 0 2-14 8-14h5M3 12h18"/></svg>Gated residuals</a><a href="ple.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 6 21M18 3l-3 18M4 9h17M3 15h17"/></svg>N-gram embeddings</a><a href="delta.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>Gated DeltaNet</a><a href="qsa.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="19" r="1.25" fill="currentColor"/><circle cx="12" cy="12" r="1.25" fill="currentColor"/><circle cx="12" cy="19" r="1.25" fill="currentColor"/><circle cx="19" cy="19" r="1.25" fill="currentColor"/></svg>Sparse attention</a><a href="experts.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5M5 17v-5h14v5M12 12v5"/><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Mixture of experts</a><small>Generation</small><a href="output.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m5 11V4m5 16v-7m5 7V7"/></svg>Prediction & training</a><a href="inference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Inference & MTP</a><small>Appendix</small><a href="reference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Model reference</a></nav><main id="content" class="lesson"><div class="eyebrow">Foundations 2 of 4</div><h1>How a network learns</h1><p class="lead">Qwen4 is a very large neural network, but each piece is built from three ideas: a learned linear map, a nonlinearity and an update rule that nudges weights to reduce a loss. Here we build each one, train a tiny model by hand, and meet the stability tricks that let a 40-layer network train at all.</p>
+
+<h2 id="layer">A layer is a matrix plus a bias</h2>
+<p>A <strong>linear layer</strong> computes y = Wx + b. Each output coordinate is a weighted vote over the inputs plus an offset. Historically one such coordinate was called a <strong>neuron</strong>, and its weights describe the pattern it responds to. The entries of W and b are the layer’s <strong>parameters</strong>. Many LLM projections omit b. They are then “bias-free.”</p>
+<p>Stacking linear layers alone gains nothing. W₂(W₁x) = (W₂W₁)x is still a single linear map, so a hundred linear layers can only draw straight boundaries. Between them we need a <strong>nonlinearity</strong>, a fixed function applied to each coordinate.</p>
+<details><summary>Worked example · Why one nonlinearity is enough to compute XOR</summary><p>XOR outputs 1 when exactly one input is 1. No single line separates {(1, 0), (0, 1)} from {(0, 0), (1, 1)}. Add two hidden units using ReLU(z) = max(0, z): h₁ = ReLU(x₁ + x₂) and h₂ = ReLU(x₁ + x₂ − 1). Output y = h₁ − 2h₂. Inputs (0, 0) give 0. Inputs (1, 0) and (0, 1) give 1 − 0 = 1. Inputs (1, 1) give 2 − 2 = 0. The bend at zero let two straight pieces form a shape no single line could.</p></details>
+
+<h2 id="activations">Nonlinearities make depth useful</h2>
+<p>An <strong>activation function</strong> bends its input. ReLU is the simplest, passing positives and zeroing negatives. Modern LLMs prefer smooth variants whose slope changes gradually, which tends to optimize more reliably.</p>
+<figure><svg viewBox="0 0 560 210" role="img" aria-label="ReLU, GELU and SiLU plotted from minus 4 to 4. All three are near zero for negative inputs and near the identity for positive inputs. GELU and SiLU dip slightly below zero.">
+<g stroke="#dbe5e3"><path d="M40 150H520M280 185V25"/></g>
+<path d="M40 150H280L520 30" fill="none" stroke="#e77250" stroke-width="2" stroke-dasharray="6 4"/>
+<path fill="none" stroke="#7a8f92" stroke-width="2.5" d="M40.0 150.0L52.0 150.0L64.0 150.0L76.0 150.0L88.0 150.1L100.0 150.1L112.0 150.2L124.0 150.4L136.0 150.6L148.0 150.9L160.0 151.4L172.0 151.9L184.0 152.6L196.0 153.4L208.0 154.1L220.0 154.8L232.0 155.1L244.0 154.9L256.0 154.1L268.0 152.5L280.0 150.0L292.0 146.5L304.0 142.1L316.0 136.9L328.0 131.1L340.0 124.8L352.0 118.1L364.0 111.4L376.0 104.6L388.0 97.9L400.0 91.4L412.0 84.9L424.0 78.6L436.0 72.4L448.0 66.2L460.0 60.1L472.0 54.1L484.0 48.0L496.0 42.0L508.0 36.0L520.0 30.0"/>
+<path fill="none" stroke="#087c73" stroke-width="3" d="M40.0 152.2L52.0 152.5L64.0 152.9L76.0 153.3L88.0 153.8L100.0 154.3L112.0 154.8L124.0 155.4L136.0 156.0L148.0 156.6L160.0 157.2L172.0 157.7L184.0 158.1L196.0 158.3L208.0 158.3L220.0 158.1L232.0 157.4L244.0 156.4L256.0 154.8L268.0 152.7L280.0 150.0L292.0 146.7L304.0 142.8L316.0 138.4L328.0 133.4L340.0 128.1L352.0 122.3L364.0 116.3L376.0 110.1L388.0 103.7L400.0 97.2L412.0 90.6L424.0 84.0L436.0 77.4L448.0 70.8L460.0 64.3L472.0 57.8L484.0 51.3L496.0 44.9L508.0 38.5L520.0 32.2"/>
+<g font-size="13" fill="#506769"><text x="40" y="200" text-anchor="middle">−4</text><text x="280" y="200" text-anchor="middle">0</text><text x="516" y="200" text-anchor="middle">4</text><text x="272" y="34" text-anchor="end">4</text><text x="272" y="146" text-anchor="end">0</text>
+<text x="60" y="30" fill="#e77250">ReLU (dashed)</text><text x="60" y="50" fill="#7a8f92">GELU (grey)</text><text x="60" y="70" fill="#087c73">SiLU (green)</text></g></svg>
+<figcaption>GELU and SiLU dip slightly below zero, reaching about −0.17 and −0.28, then approach the identity. Their slopes change smoothly through zero.</figcaption></figure>
+<table><thead><tr><th>Function</th><th>Formula</th><th>Where Qwen4 uses it</th></tr></thead><tbody>
+<tr><td>ReLU</td><td>max(0, z)</td><td>Clipping each index head’s vote in <a href="qsa.html#qsa-index">sparse attention</a></td></tr>
+<tr><td>GELU</td><td>z Φ(z), Φ the normal CDF</td><td>The <a href="vision.html#vision-block">vision encoder’s</a> MLPs use the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">tanh approximation</a> (gelu_pytorch_tanh)</td></tr>
+<tr><td>SiLU (Swish)</td><td>z σ(z)</td><td>Every <a href="experts.html#swiglu">expert</a>, DeltaNet’s short convolution, stream reads</td></tr>
+<tr><td>Sigmoid</td><td>1 / (1 + e<sup>−z</sup>)</td><td>Gates on outputs, streams, DeltaNet write rates and the shared expert</td></tr>
+<tr><td>Softplus</td><td>ln(1 + e<sup>z</sup>)</td><td>Keeping <a href="delta.html#delta-rule">DeltaNet’s decay rate</a> positive</td></tr></tbody></table>
+
+<h2 id="mlp">The feed-forward block</h2>
+<p>A <strong>multilayer perceptron</strong> (MLP) alternates linear layers and nonlinearities. In a Transformer, the <strong>feed-forward network</strong> (FFN) is a two-layer MLP applied to every position separately. It widens each row, bends it and projects it back:</p>
+<div class="equation">FFN(x) = W<sub>down</sub> ReLU(W<sub>up</sub> x) &nbsp;&nbsp; d → d<sub>ff</sub> → d</div>
+<p>One helpful reading treats each of the d<sub>ff</sub> hidden units as a pattern detector. A row of W<sub>up</sub> is a key that fires on a certain kind of input. The matching column of W<sub>down</sub> is the value it writes back. Research such as <a href="https://arxiv.org/abs/2012.14913">Geva et al.</a> found many units behave like stored facts or patterns.</p>
+<h3 id="swiglu-intro">Gated feed-forward: SwiGLU</h3>
+<p>Most current LLMs replace the single up-projection with two. One produces candidate features and the other produces a smooth gate for each of them:</p>
+<div class="equation">SwiGLU(x) = W<sub>down</sub> [ SiLU(W<sub>gate</sub> x) ⊙ (W<sub>up</sub> x) ]</div>
+<p>The block now has three matrices, so it costs 3 × d × d<sub>ff</sub> parameters. With d = 2,048 and d<sub>ff</sub> = 512 that is 3,145,728, exactly the size of one Qwen4 expert. <a href="https://arxiv.org/abs/2002.05202">Shazeer’s GLU variants paper</a> showed this gated form trains better than plain ReLU at matched cost.</p>
+<p class="seen"><b>In Qwen4</b>A <a href="experts.html#swiglu">mixture of experts</a> replaces one big FFN with 256 small SwiGLU blocks and a router that picks a few per token.</p>
+
+<h2 id="loss">Loss: one number that measures being wrong</h2>
+<p>Training needs a single number to minimize. For predicting a real value, a common choice is squared error, (prediction − target)². For choosing among categories, such as the next token, we use <strong>cross-entropy</strong>. Turn the scores, or <strong>logits</strong>, into probabilities with softmax and take −ln of the probability assigned to the correct answer. Averaging over many examples gives the training loss.</p>
+<p>Cross-entropy has a remarkably clean slope. With respect to each logit z<sub>j</sub>, the derivative is p<sub>j</sub> − y<sub>j</sub>, where y is 1 for the target and 0 otherwise. The model is pushed up on the right answer by how much probability it was missing, and pushed down on every wrong answer by how much it wrongly assigned. The primer’s slope (0.5 − 1) × 2 is this rule followed by one multiplication.</p>
+
+<h2 id="descent">Gradient descent</h2>
+<p>The gradient points uphill. <strong>Gradient descent</strong> takes a step downhill, w ← w − η ∇L(w). The <strong>learning rate</strong> η sets the step size. Too small and training crawls. Too large and each step overshoots the valley.</p>
+<figure id="gd-lab">
+<div class="lab-row">
+<label>Learning rate η <output id="gd-lr-v"></output><input id="gd-lr" type="range" min="0.05" max="1.1" step="0.05" value="0.1"></label>
+<button id="gd-step" type="button">Take a step</button><button id="gd-run" type="button">Run 10 steps</button><button id="gd-reset" type="button">Reset</button>
+</div>
+<div><svg class="lab-svg" style="max-width:520px" viewBox="0 0 520 200" role="img" aria-label="A parabola with its minimum at w equals 3. Dots mark each gradient-descent step.">
+<path id="gd-curve" fill="none" stroke="#93beb5" stroke-width="2"/><path d="M20 180H500" stroke="#dbe5e3"/><path id="gd-min" stroke="#dbe5e3" stroke-dasharray="4 4"/>
+<path id="gd-path" fill="none" stroke="#e77250" stroke-width="1.5"/><g id="gd-dots" fill="#e77250"></g>
+</svg></div>
+<div class="lab-out" aria-live="polite"><p id="gd-state"></p><p id="gd-factor"></p></div>
+<figcaption>Loss L(w) = (w − 3)² starting from w = −1. Its slope is 2(w − 3). Try η = 0.5, then 0.9, then 1.1.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id),X=w=>20+(w+2)*48,Y=l=>180-l*5.6
+ let ws=[-1]
+ el('gd-curve').setAttribute('d','M'+Array.from({length:61},(_,i)=>{const w=-2+i/6;return X(w).toFixed(1)+' '+Y((w-3)**2).toFixed(1)}).join('L'))
+ el('gd-min').setAttribute('d','M'+X(3)+' 20V180')
+ function draw(){
+  const lr=+el('gd-lr').value,w=ws[ws.length-1],f=Math.abs(1-2*lr)
+  el('gd-lr-v').value=lr.toFixed(2)
+  const pts=ws.map(w=>[Math.min(510,Math.max(10,X(w))),Math.max(6,Y((w-3)**2))])
+  el('gd-path').setAttribute('d','M'+pts.map(p=>p.map(v=>v.toFixed(1)).join(' ')).join('L'))
+  el('gd-dots').innerHTML=pts.map(p=>'<circle cx="'+p[0].toFixed(1)+'" cy="'+p[1].toFixed(1)+'" r="4"/>').join('')
+  el('gd-state').textContent='Step '+(ws.length-1)+':  w = '+w.toFixed(3)+'   loss = '+((w-3)**2).toFixed(3)
+  el('gd-factor').textContent='Each step multiplies the signed error w − 3 by 1 − 2η = '+(1-2*lr).toFixed(2).replace('-','−')+' and the distance by |1 − 2η| = '+f.toFixed(2)+(f<1?(f===0?'. One step lands exactly.':'. Converges'+(1-2*lr<0?', overshooting back and forth.':'.')):f===1?'. Bounces forever.':'. Diverges.')
+ }
+ function step(n){const lr=+el('gd-lr').value;for(let i=0;i<n;i++){const w=ws[ws.length-1];ws.push(w-lr*2*(w-3))}draw()}
+ el('gd-step').onclick=()=>step(1);el('gd-run').onclick=()=>step(10)
+ el('gd-reset').onclick=el('gd-lr').oninput=()=>{ws=[-1];draw()}
+ draw()
+}
+</script>
+<p>Real losses have billions of dimensions and are not parabolas, but the same tension holds. Practitioners usually ramp the learning rate up over a short <strong>warmup</strong> and then decay it, often along a cosine curve, so early steps stay stable and late steps settle.</p>
+
+<h2 id="backprop">Backpropagation: the chain rule, organized</h2>
+<p>A network is a graph of simple operations. The <strong>forward pass</strong> computes values from inputs to loss and stores the intermediate results. The <strong>backward pass</strong> walks the graph in reverse, multiplying local slopes by the chain rule. Each operation only needs to know its own derivative. Frameworks such as PyTorch record the graph and do this automatically, which is called <strong>automatic differentiation</strong>.</p>
+<figure><svg viewBox="0 0 600 200" role="img" aria-label="A computation graph. Inputs x, w and b feed h equals w times x plus b, then a equals ReLU of h, then the loss. Gradients flow backward.">
+<g fill="#e1f6ee" stroke="#087c73"><rect x="10" y="8" width="110" height="44" rx="6"/><rect x="10" y="63" width="110" height="44" rx="6"/><rect x="10" y="118" width="110" height="44" rx="6"/></g>
+<g fill="#eef4f3" stroke="#087c73"><rect x="170" y="60" width="120" height="50" rx="6"/><rect x="335" y="60" width="110" height="50" rx="6"/><rect x="485" y="60" width="105" height="50" rx="6"/></g>
+<path d="M120 30 170 80M120 85H170M120 140 170 90M290 85H335M445 85H485" stroke="#087c73" stroke-width="1.6" fill="none"/>
+<g font-size="13" fill="#172d33" text-anchor="middle"><text x="65" y="27">x = 2</text><text x="65" y="82">w = 0.5</text><text x="65" y="137">b = 1</text>
+<text x="230" y="80">h = w·x + b</text><text x="230" y="99">= 2</text><text x="390" y="80">a = ReLU(h)</text><text x="390" y="99">= 2</text><text x="537" y="80">L = (a − 3)²</text><text x="537" y="99">= 1</text></g>
+<g font-size="12" fill="#c0532a" text-anchor="middle"><text x="65" y="44">input data</text><text x="65" y="99">∂L/∂w = −4</text><text x="65" y="154">∂L/∂b = −2</text>
+<text x="230" y="132">∂L/∂h = −2</text><text x="390" y="132">∂L/∂a = −2</text><text x="537" y="132">∂L/∂L = 1</text></g>
+<text x="300" y="188" font-size="12.5" fill="#506769" text-anchor="middle">Forward values in black. Gradients, in orange, are computed right to left.</text></svg>
+<figcaption>Backward: ∂L/∂a = 2(a − 3) = −2. ReLU passes slope 1 for positive h. Then ∂h/∂w = x = 2 gives ∂L/∂w = −4, and ∂h/∂b = 1 gives ∂L/∂b = −2.</figcaption></figure>
+<p>Take one step with η = 0.1. The weight moves from 0.5 to 0.9 and the bias from 1 to 1.2. The new forward pass gives h = 0.9 × 2 + 1.2 = 3 and a loss of exactly zero. Real training never lands that neatly, but every step follows this recipe.</p>
+<p>Notice the memory cost. The backward pass needed x and h from the forward pass. A large model must keep, or recompute, intermediate <strong>activations</strong> for every layer and position until the backward pass consumes them. This is why training needs far more memory than running a model.</p>
+
+<h2 id="optimizers">Mini-batches and optimizers</h2>
+<p>Computing the exact gradient over the entire training set at every step is usually impractical at LLM scale. <strong>Stochastic gradient descent</strong> (SGD) estimates it from a <strong>mini-batch</strong> of examples, takes a step and draws a new batch. Noisy steps turn out to be fine, and even helpful.</p>
+<p>Plain SGD uses one learning rate for every weight. <strong>Momentum</strong> averages recent gradients so steps keep moving through flat or noisy regions. <a href="https://arxiv.org/abs/1412.6980">Adam</a> also tracks the average squared gradient per weight and divides by its square root, giving each weight its own effective step size:</p>
+<div class="equation">m ← β₁m + (1 − β₁)g &nbsp; v ← β₂v + (1 − β₂)g²<br>w ← w − η · m̂ / (√v̂ + ε) − η λ w</div>
+<p>The hats mark bias corrections for the early steps. The final term is <strong>weight decay</strong>, a gentle pull of each weight toward zero. Applying it separately from the adaptive step, as above, is <a href="https://arxiv.org/abs/1711.05101">AdamW</a>, the default optimizer for LLMs. Adam’s two running averages, m and v, are <strong>optimizer state</strong>, two extra numbers stored for every parameter.</p>
+<p class="seen"><b>In Qwen4</b><a href="output.html#backprop-optim">Prediction &amp; training</a> counts the bytes for weights, gradients and AdamW state, and shows why they are split across many GPUs.</p>
+
+<h2 id="depth">Why deep networks are hard to train</h2>
+<p>Backpropagation through N layers multiplies N Jacobians. If each shrinks a signal by 0.9, forty layers leave 0.9⁴⁰ ≈ 1.5%. If each stretches by 1.1, forty layers give 1.1⁴⁰ ≈ 45×. These are <strong>vanishing</strong> and <strong>exploding gradients</strong>. Early layers either stop learning or receive wild updates.</p>
+<figure id="depth-lab">
+<div class="lab-row">
+<label>Plain layer gain g <output id="dp-g-v"></output><input id="dp-g" type="range" min="0.5" max="1.5" step="0.01" value="0.9"></label>
+<label>Layers <output id="dp-n-v"></output><input id="dp-n" type="range" min="1" max="80" value="40"></label>
+<label>Residual branch slope r <output id="dp-r-v"></output><input id="dp-r" type="range" min="-1" max="1.5" step="0.01" value="0.01"></label>
+</div>
+<div class="lab-out" aria-live="polite"><p id="dp-plain"></p><p id="dp-res"></p></div>
+<figcaption>Each plain layer multiplies the gradient by g. Each residual block adds the identity to a branch with slope r, giving a multiplier of 1 + r. Try r = 0, then 0.20 and −0.20 at 40 layers. This scalar example assumes the same slope at every layer. Real Jacobians can also change the direction of the gradient.</figcaption>
+</figure>
+<script>
+{
+ const el=id=>document.getElementById(id)
+ function depth(){
+  const g=+el('dp-g').value,n=+el('dp-n').value,r=+el('dp-r').value
+  function describe(gain){
+   const v=gain**n
+   const scale=v===0?'0':v>=1e4||v<1e-3?v.toExponential(2):v.toFixed(4)
+   return gain.toFixed(2)+'^'+n+' = '+scale+(v===0?'. The branch cancels the identity.':v===1?'. The gradient is unchanged.':v<0.01?'. The gradient nearly vanishes.':v>100?'. The gradient grows more than 100-fold.':v<1?'. The gradient shrinks.':'. The gradient grows.')
+  }
+  el('dp-g-v').value=g.toFixed(2);el('dp-n-v').value=n
+  el('dp-r-v').value=r.toFixed(2)
+  el('dp-plain').textContent='Plain gradient scale gⁿ = '+describe(g)
+  el('dp-res').textContent='Residual gradient scale (1 + r)ⁿ = '+describe(1+r)
+ }
+ el('dp-g').oninput=el('dp-n').oninput=el('dp-r').oninput=depth
+ depth()
+}
+</script>
+<h3 id="residual-intro">Residual connections</h3>
+<p>A <strong>residual connection</strong> computes x + F(x) instead of F(x). The layer learns a change rather than a replacement. Its Jacobian is I + J<sub>F</sub>, so there is a direct gradient path. The branch can reinforce or cancel it. Even small positive slopes can compound into exploding gradients over many layers. Initialization, normalization and scaling the residual branch help control that growth. <a href="https://arxiv.org/abs/1512.03385">ResNet</a> made this popular for 150-layer image networks, and every Transformer relies on it.</p>
+<h3 id="norms">Normalization</h3>
+<p>Repeatedly adding updates lets activations drift in scale. <strong>Normalization</strong> rescales each position’s vector to a standard size before a sublayer reads it. <strong>LayerNorm</strong> subtracts the mean and divides by the standard deviation, then applies a learned gain and shift. <a href="https://arxiv.org/abs/1910.07467">RMSNorm</a> skips the mean and divides by the root mean square, which is cheaper and works as well in LLMs.</p>
+<div class="equation">x = [3, 4] &nbsp; LayerNorm → [−1, 1] &nbsp; RMSNorm → [3, 4] / √12.5 ≈ [0.849, 1.131]</div>
+<p>Placing the norm at the start of each sublayer, x + F(norm(x)), is called <strong>pre-norm</strong>. It leaves the residual path itself untouched, which can help very deep stacks train stably.</p>
+<p class="seen"><b>In Qwen4</b>The decoder uses pre-norm RMSNorm, applied separately to each of <a href="streams.html#grouped-norm">four residual streams</a>. The vision encoder uses <a href="vision.html#vision-block">LayerNorm</a>.</p>
+
+<h2 id="generalize">Training, validation and generalization</h2>
+<p>A model that memorizes its training examples but fails on new ones has <strong>overfit</strong>. We detect this by measuring loss on held-out <strong>validation</strong> data. Classic remedies include weight decay, dropout and more data. LLM pretraining usually sees most text only once or a few times, so the main risk shifts from memorizing a small dataset to the quality and mixture of a very large one.</p>
+<p>Random initialization breaks symmetry between neurons. If two units start with identical incoming and outgoing weights and receive identical updates, they keep learning the same feature. Small random differences let them specialize. Scaling initial weights according to layer width helps keep activations in a useful range.</p>
+
+<h2 id="kinds">Four kinds of numbers</h2>
+<p>Keep these apart and most memory estimates in this guide become straightforward.</p>
+<table><thead><tr><th>Kind</th><th>Exists when</th><th>Scales with</th><th>Example in Qwen4</th></tr></thead><tbody>
+<tr><td>Weights</td><td>Always, fixed at inference</td><td>Model size</td><td>35B main parameters</td></tr>
+<tr><td>Gradients &amp; optimizer state</td><td>Training only</td><td>Model size, ×3 or more</td><td>AdamW m and v</td></tr>
+<tr><td>Activations</td><td>During a forward pass</td><td>Batch × length × width</td><td>Hidden states of [B, L, 4 × 2,048]</td></tr>
+<tr><td>Caches &amp; recurrent state</td><td>During generation</td><td>Length, or fixed</td><td>Sparse-attention keys; DeltaNet memories</td></tr></tbody></table>
+<details><summary>Check yourself · Why must a deep network contain nonlinearities?</summary><p>A product of matrices is one matrix. Without nonlinearities, a 40-layer network computes the same family of functions as a single linear layer. It cannot represent XOR, let alone language.</p></details>
+<details><summary>Check yourself · With L(w) = (w − 3)², which learning rate reaches the minimum in one step?</summary><p>η = 0.5. The step is w − 0.5 × 2(w − 3) = 3 for any starting w. For a quadratic with curvature c, the ideal step is 1/c. Real losses have different curvature in different directions, which is one motivation for Adam’s per-weight scaling.</p></details>
+<p>Next, <a href="sequences.html">Sequence models</a> asks how a network should handle inputs of any length, and retraces the ideas that lead to Qwen4.</p>
+
+<footer><a href="math.html"><small>← Previous</small>Math toolkit</a><a href="sequences.html"><small>Next →</small>Sequence models</a></footer></main>
+<dialog aria-label="Search guide"><form method="dialog"><input id="query" type="search" placeholder="Search chapters, concepts and equations" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog></body></html>
