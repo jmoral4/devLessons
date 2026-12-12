@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mixture of experts · Model Anatomy</title><link rel="stylesheet" href="guide.css"><link rel="icon" href="mark.svg">
+<script src="search.js" defer></script><script src="guide.js" defer></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><button id="menu" aria-label="Toggle chapters" aria-expanded="false">☰</button>
+<a class="brand" href="index.html"><img src="mark.svg" alt="">Model Anatomy</a><span class="model">Qwen4-35B-A3B</span>
+<button id="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search guide<kbd>/</kbd></button>
+<a class="sources" href="reference.html#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Sources</a></header>
+<nav aria-label="Chapters"><small>Start here</small><a href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"/></svg>Overview</a><small>Inputs</small><a href="tokens.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M12 5v15M8 20h8"/></svg>Tokens & embeddings</a><a href="vision.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Images & video</a><small>Decoder</small><a href="streams.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h5c6 0 2 14 8 14h5M3 19h5c6 0 2-14 8-14h5M3 12h18"/></svg>Gated residuals</a><a href="ple.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 6 21M18 3l-3 18M4 9h17M3 15h17"/></svg>N-gram embeddings</a><a href="delta.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>Gated DeltaNet</a><a href="qsa.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="19" r="1.25" fill="currentColor"/><circle cx="12" cy="12" r="1.25" fill="currentColor"/><circle cx="12" cy="19" r="1.25" fill="currentColor"/><circle cx="19" cy="19" r="1.25" fill="currentColor"/></svg>Sparse attention</a><a href="experts.html" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5M5 17v-5h14v5M12 12v5"/><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Mixture of experts</a><small>Generation</small><a href="output.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m5 11V4m5 16v-7m5 7V7"/></svg>Prediction & training</a><a href="inference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Inference & MTP</a><small>Appendix</small><a href="reference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Model reference</a></nav><main id="content" class="lesson"><div class="eyebrow">Chapter 07</div><h1>Mixture of experts</h1><p class="lead">Attention decides which other positions can inform this one. The mixture of experts decides which learned transformations to apply to the resulting vector. At each layer, eight of 256 routed networks join one shared network.</p>
+<h2 id="router">A separate decision for each token</h2>
+<p>After the token mixer writes back, the second <a href="streams.html">gated residual read</a> produces a fresh 2,048-dimensional vector <em>x</em>. A bias-free 256 × 2,048 router scores it against one row per expert. These scores are called logits. Exponentiating and normalizing them gives positive probabilities summing to one.</p>
+<div class="equation">z = W<sub>router</sub> x &nbsp; · &nbsp; pᵢ = exp(zᵢ) / Σⱼ exp(zⱼ)<br>S = indices of the eight largest pᵢ<br>αᵢ = pᵢ / Σⱼ∈S pⱼ &nbsp; for i ∈ S</div>
+<p>The reference router uses float32 softmax, selects eight entries and, with <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/configuration_qwen4_moe.py#L157">top-k normalization enabled</a>, redistributes all routed mass among the winners. This is mathematically equivalent to a softmax over the selected logits. The same token ID can pick different experts in different contexts because the router sees <em>x</em>.</p>
+<figure>
+<svg viewBox="0 0 600 238" role="img" aria-label="Input splits into eight routed experts combined by a weighted sum and a shared expert scaled by an independent sigmoid. The outputs add.">
+<g fill="none" stroke="#087c73" stroke-width="2"><path d="M50 112H76V55H525V112H575m-8-6 8 6-8 6M76 112V179H525V112"/></g>
+<g fill="#d6f3ea" stroke="#087c73"><circle cx="35" cy="112" r="20"/><rect x="99" y="25" width="112" height="60" rx="7"/><rect x="370" y="25" width="133" height="60" rx="7"/><circle cx="525" cy="112" r="15"/></g>
+<path stroke="#087c73" stroke-width="50" stroke-dasharray="11 4" d="M231 55H351"/>
+<g fill="#fff1de" stroke="#e77250"><rect x="99" y="153" width="195" height="52" rx="7"/><rect x="335" y="153" width="168" height="52" rx="7"/></g>
+<g fill="#172d33" font-size="16" text-anchor="middle">
+<text x="35" y="117">x</text><text x="155" y="50">Router</text><text x="155" y="71">256 scores</text><text x="291" y="107">8 experts</text><text x="437" y="51">Weighted</text><text x="437" y="71">sum</text>
+<text x="196" y="184">1 shared expert</text><text x="419" y="184">Scale by σ(w · x)</text><text x="525" y="117">+</text><text x="590" y="117">y</text></g>
+</svg>
+<figcaption>The shared path has its own learned scalar gate. It runs on every token and sits outside the router’s probability budget.</figcaption>
+</figure>
+<div class="equation">y = Σᵢ∈S αᵢ Eᵢ(x) + σ(w · x) E<sub>shared</sub>(x)</div>
+<h2 id="routing-demo">Watch an expert cross the cutoff</h2>
+<p>For a smaller example, keep two of four experts. Vary logit A around 1, where A and C compete for second place. Watch how smoothly the probabilities change and how abruptly the selected outputs can change. This demo breaks ties alphabetically.</p>
+<figure id="moe-demo">
+<label for="moe-score">Logit A &nbsp; <output id="moe-z">1.5</output></label>
+<input id="moe-score" type="range" min="-2" max="4" step="0.1" value="1.5" style="width:100%;accent-color:#087c73">
+<table><thead><tr><th>Expert</th><th>Logit</th><th>Probability</th><th>Weight</th><th>Value</th></tr></thead>
+<tbody><tr><td>A</td><td>1.5</td><td>28.8%</td><td>37.8%</td><td>4</td></tr>
+<tr><td>B</td><td>2</td><td>47.4%</td><td>62.2%</td><td>1</td></tr>
+<tr><td>C</td><td>1</td><td>17.4%</td><td>0%</td><td>−2</td></tr>
+<tr><td>D</td><td>0</td><td>6.4%</td><td>0%</td><td>3</td></tr></tbody></table>
+<output class="equation" style="display:block" aria-live="polite">2.133 routed + 0.500 shared = 2.633</output>
+<figcaption>One coordinate with illustrative expert outputs held fixed. A shared output of 2 and a sigmoid gate of 0.25 always add 0.5.</figcaption>
+</figure>
+<script>
+(() => {
+ const box = document.getElementById('moe-demo'), slider = box.querySelector('input');
+ function route(){
+   const z = [+slider.value,2,1,0], exp = z.map(Math.exp), sum = exp.reduce((a,b)=>a+b);
+   const selected = [0,1,2,3].sort((a,b)=>z[b]-z[a]).slice(0,2);
+   const mass = exp[selected[0]]+exp[selected[1]];
+   let y=0;
+   box.querySelector('#moe-z').textContent=z[0].toFixed(1);
+   box.querySelectorAll('tbody tr').forEach((row,i)=>{
+     const w=selected.includes(i)?exp[i]/mass:0;
+     row.cells[1].textContent=z[i].toFixed(1);
+     row.cells[2].textContent=(100*exp[i]/sum).toFixed(1)+'%';
+     row.cells[3].textContent=(100*w).toFixed(1)+'%';
+     row.cells[3].style.background=w?'#d6f3ea':'';
+     y+=w*[4,1,-2,3][i];
+   });
+   box.querySelector('output.equation').textContent=y.toFixed(3)+' routed + 0.500 shared = '+(y+0.5).toFixed(3);
+ }
+ slider.addEventListener('input',route); route();
+})();
+</script>
+<h2 id="swiglu">Inside each expert</h2>
+<p>Every expert is a gated feed-forward network with its own parameters. Two bias-free matrices each map the same input to 512 features. SiLU bends the gate branch, then each gate multiplies the corresponding up-projection feature. A down projection returns the product to 2,048 dimensions. This construction is called SwiGLU.</p>
+<figure>
+<svg viewBox="0 0 600 152" role="img" aria-label="Input projects through two parallel branches. The activated gate multiplies the linear up projection before down projection.">
+<g stroke="#087c73" fill="none" stroke-width="2"><path d="M63 76H86V35H338V117H86V76M338 76H533l-7-6m7 6-7 6"/></g>
+<g fill="#d6f3ea" stroke="#087c73"><rect x="102" y="12" width="112" height="46" rx="6"/><rect x="102" y="94" width="112" height="46" rx="6"/><rect x="378" y="53" width="129" height="46" rx="6"/></g>
+<g fill="#fff1de" stroke="#e77250"><rect x="235" y="12" width="81" height="46" rx="6"/><circle cx="338" cy="76" r="16"/></g>
+<g font-size="16" text-anchor="middle" fill="#172d33"><text x="33" y="81">2,048</text><text x="158" y="40">Gate · 512</text><text x="158" y="122">Up · 512</text><text x="275" y="40">SiLU</text><text x="338" y="81">×</text><text x="442" y="81">Down</text><text x="565" y="81">2,048</text></g>
+</svg>
+<figcaption>One expert. These 512 continuous gates act inside the network. The discrete top-eight choice happens outside it.</figcaption>
+</figure>
+<div class="equation">E(x) = W<sub>down</sub> [SiLU(W<sub>gate</sub> x) ⊙ (W<sub>up</sub> x)]<br>SiLU(z) = z / (1 + exp(−z))</div>
+<p>For one intermediate coordinate, a gate projection of −1 and an up projection of 3 give about −0.807. The sign can flip. The down projection can then combine that feature with all 511 others.</p>
+<h2 id="expert-accounting">Count stored and active weights separately</h2>
+<p>Each expert has 3 × 2,048 × 512 = 3,145,728 weights. Across 40 layers, storing 257 per layer costs <strong>32.34 billion</strong> weights. Evaluating nine per layer uses <strong>1.13 billion</strong> expert weights per token. These totals cover the expert matrices alone. Routers, shared gates, token mixers, residual gates, embeddings and the output head have their own costs.</p>
+<p>For a batch, group token rows by selected expert, run each required matrix multiplication, then scatter the weighted outputs back to their original positions and sum. Different tokens may collectively touch every expert. On distributed hardware, sending rows to the device holding each expert and returning results can dominate the arithmetic.</p>
+<details><summary>How can training discourage overloaded experts?</summary>
+<p>Let fᵢ count assignments to expert i divided by the number of valid token-layer rows. Let p̄ᵢ be its average pre-selection probability. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2196-L2256">reference auxiliary loss</a> computes 256 Σᵢ fᵢ p̄ᵢ. Since every token chooses eight experts, Σ fᵢ = 8. Uniform probabilities give 8, and concentrating probability on frequently selected experts raises the penalty. The hard counts are discrete, but gradients can flow through the probabilities.</p>
+<p>With router logits requested and labels supplied, the implementation can add this term with coefficient 0.001. That code path does not establish the complete training recipe. The <a href="https://arxiv.org/abs/2101.03961">Switch Transformers paper</a> develops the related top-one case and its communication tradeoffs.</p>
+</details>
+
+<footer><a href="qsa.html"><small>← Previous</small>Sparse attention</a><a href="output.html"><small>Next →</small>Prediction & training</a></footer></main>
+<dialog aria-label="Search guide"><form method="dialog"><input id="query" type="search" placeholder="Search chapters, concepts and equations" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog></body></html>

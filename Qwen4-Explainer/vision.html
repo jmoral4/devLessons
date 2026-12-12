@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The vision encoder · Model Anatomy</title><link rel="stylesheet" href="guide.css"><link rel="icon" href="mark.svg">
+<script src="search.js" defer></script><script src="guide.js" defer></script></head>
+<body><a class="skip" href="#content">Skip to content</a><header><button id="menu" aria-label="Toggle chapters" aria-expanded="false">☰</button>
+<a class="brand" href="index.html"><img src="mark.svg" alt="">Model Anatomy</a><span class="model">Qwen4-35B-A3B</span>
+<button id="search"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>Search guide<kbd>/</kbd></button>
+<a class="sources" href="reference.html#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg> Sources</a></header>
+<nav aria-label="Chapters"><small>Start here</small><a href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z"/></svg>Overview</a><small>Inputs</small><a href="tokens.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M12 5v15M8 20h8"/></svg>Tokens & embeddings</a><a href="vision.html" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Images & video</a><small>Decoder</small><a href="streams.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h5c6 0 2 14 8 14h5M3 19h5c6 0 2-14 8-14h5M3 12h18"/></svg>Gated residuals</a><a href="ple.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3 6 21M18 3l-3 18M4 9h17M3 15h17"/></svg>N-gram embeddings</a><a href="delta.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 5 18 3-9h5"/></svg>Gated DeltaNet</a><a href="qsa.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="5" r="1.25" fill="currentColor"/><circle cx="5" cy="12" r="1.25" fill="currentColor"/><circle cx="5" cy="19" r="1.25" fill="currentColor"/><circle cx="12" cy="12" r="1.25" fill="currentColor"/><circle cx="12" cy="19" r="1.25" fill="currentColor"/><circle cx="19" cy="19" r="1.25" fill="currentColor"/></svg>Sparse attention</a><a href="experts.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v5M5 17v-5h14v5M12 12v5"/><circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Mixture of experts</a><small>Generation</small><a href="output.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V9m5 11V4m5 16v-7m5 7V7"/></svg>Prediction & training</a><a href="inference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg>Inference & MTP</a><small>Appendix</small><a href="reference.html"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>Model reference</a></nav><main id="content" class="lesson"><div class="eyebrow">Chapter 02</div><h1>The vision encoder</h1><p class="lead">How does a 448 × 448 photograph fit between two words? A vision transformer sees 784 patches. The language decoder sees 196 vectors. The difference tells us where the model spends its computation.</p>
+<h2 id="patches">From RGB to patch vectors</h2>
+<p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/preprocessor_config.json">image processor</a> resizes onto multiples of 32 pixels so every pair of 16-pixel patches will fit. Its default area bounds are 65,536 and 16,777,216 pixels. Each RGB channel is rescaled and standardized with mean and standard deviation 0.5. An 8-bit value p becomes (p/255 − 0.5)/0.5.</p>
+<p>Time is part of a patch. A still image supplies the same frame twice. Video supplies pairs of sampled frames, repeating the final frame when padding is necessary. A learned 3D convolution with kernel and stride (2, 16, 16) maps each disjoint block of 3 × 2 × 16 × 16 = 1,536 scalars to 1,152 features. Equivalently, flatten each block and apply the same affine map to every row.</p>
+<figure>
+<svg viewBox="0 0 600 222" role="img" aria-label="Paired 64 by 64 pixel crops produce a four by four grid of patches. Four adjacent patch features are merged after the vision stack.">
+<defs><pattern id="vin" width="32" height="32" patternUnits="userSpaceOnUse"><rect width="31" height="31" fill="#d6f3ea"/></pattern></defs>
+<g font-family="system-ui" font-size="15" fill="#172d33" text-anchor="middle">
+<text x="95" y="20">Two RGB crops</text><text x="304" y="20">16 patch vectors</text><text x="510" y="20">4 decoder rows</text>
+<g transform="translate(10 60)"><rect x="21" y="-19" width="128" height="128" fill="#fff1de" stroke="#e77250"/><rect width="128" height="128" fill="url(#vin)" stroke="#087c73"/><rect width="32" height="32" fill="#087c73"/><rect x="21" y="-19" width="32" height="32" fill="#087c73" opacity=".6"/></g>
+<g transform="translate(240 51)"><rect width="128" height="128" fill="url(#vin)"/><rect width="63" height="63" fill="#e77250"/><path d="M32 0v64M0 32h64" stroke="white"/></g>
+<g transform="translate(446 51)"><rect width="128" height="128" fill="#d6f3ea"/><rect width="64" height="64" fill="#e77250"/><path d="M64 0v128M0 64h128" stroke="white" stroke-width="4"/></g>
+<text x="199" y="94">Conv3D</text><text x="407" y="94">ViT</text><text x="407" y="157">merge</text>
+<g font-size="27"><text x="199" y="129">→</text><text x="407" y="129">→</text></g>
+<text x="87" y="213">64 × 64 each</text><text x="304" y="213">1,152 features</text><text x="510" y="213">2,048 features</text>
+</g></svg>
+<figcaption>Zoom into a crop. Dark green highlights one temporal patch. Orange tracks a 2 × 2 neighborhood into its merged row. Each patch can gather information from outside the crop before merging.</figcaption>
+</figure>
+<h2 id="vision-block">Inside each of 27 vision blocks</h2>
+<p>First add an absolute position vector to every projected patch. The checkpoint learns 2,304 vectors on a 48 × 48 lattice. Bilinear interpolation resizes this lattice to the patch grid, aligning corners and blending four neighbors for interior points. This gives a patch a sense of where it sits in the whole image.</p>
+<figure>
+<svg viewBox="0 0 600 235" role="img" aria-label="Two sequential residual additions, one around vision attention and one around the feed-forward network">
+<g fill="#172d33" font-family="system-ui" font-size="15" text-anchor="middle">
+<path d="M38 52H558M38 52V92H558V52M575 52H588V120H38V166H558M38 166V222H558V166M575 166H596" fill="none" stroke="#087c73" stroke-width="2"/>
+<path d="M287 114l-10 6 10 6zM66 46l9 6-9 6zM66 160l9 6-9 6zM590 160l9 6-9 6z" fill="#087c73"/>
+<g fill="#d6f3ea"><rect x="72" y="28" width="103" height="48" rx="7"/><rect x="198" y="28" width="163" height="48" rx="7"/><rect x="383" y="28" width="141" height="48" rx="7"/></g>
+<g fill="#fff1de"><rect x="72" y="142" width="103" height="48" rx="7"/><rect x="198" y="142" width="163" height="48" rx="7"/><rect x="383" y="142" width="141" height="48" rx="7"/></g>
+<g fill="#172d33"><circle cx="558" cy="52" r="17"/><circle cx="558" cy="166" r="17"/></g>
+<g fill="white" font-size="22"><text x="558" y="59">+</text><text x="558" y="173">+</text></g>
+<text x="38" y="20">X</text><text x="123" y="57">LayerNorm</text><text x="280" y="46">Q, K, V</text><text x="280" y="68">2D RoPE on Q, K</text><text x="453" y="46">16 heads</text><text x="453" y="68">+ projection</text>
+<text x="123" y="171">LayerNorm</text><text x="280" y="171">1,152 → 4,304</text><text x="453" y="162">GELU</text><text x="453" y="180">4,304 → 1,152</text>
+<text x="298" y="109">X skips attention</text><text x="298" y="215">Updated row skips the MLP</text>
+</g></svg>
+<figcaption>Read each colored branch left to right. Each addition retains a direct path for earlier features. The second branch consumes the result of the first addition.</figcaption>
+</figure>
+<p>LayerNorm subtracts each row’s mean, divides by √(variance + 10⁻⁶), then applies learned channel scales and shifts. A fused projection produces queries, keys and values, each split into 16 heads of width 72. Queries ask for features, keys advertise matches and values carry the information to retrieve.</p>
+<p>Position enters again. In each head, axial rotary embedding rotates 18 coordinate pairs using patch height and 18 using width. For a rotation R, the identity R(a)ᵀR(b) = R(b − a) makes the dot product sensitive to relative displacement along each axis.</p>
+<div class="equation">A = softmax<sub>row</sub>(Q′K′ᵀ / √72) &nbsp; · &nbsp; head = AV</div>
+<p>The square-root divisor controls score variance as the dimension grows. Softmax converts each row into positive weights summing to one. Each patch can read every patch in its temporal slice, including patches later in raster order. Packed slices have separate attention boundaries. Concatenate the heads, project back to 1,152 and add the input. The second branch transforms channels independently at each position using the tanh approximation to GELU, a smooth gate approximating xΦ(x), where Φ is the normal CDF.</p>
+<h2 id="merge">Four neighbors become one row</h2>
+<p>The merger normalizes each patch, concatenates four neighbors in spatial order and applies a 4,608 → 4,608 affine transform, GELU and a 4,608 → 2,048 projection. The checkpoint’s DeepStack index list is empty. The decoder receives the final merged features without additional intermediate visual injections.</p>
+<aside>
+<strong>Calculate the visual sequence length</strong>
+<p>Use post-resize dimensions. Counts exclude timestamps and control tokens.</p>
+<label for="vis-side">Square side in pixels</label>
+<input id="vis-side" type="range" min="256" max="1024" step="32" value="448" style="width:100%;accent-color:#087c73">
+<label for="vis-slices">Temporal slices</label>
+<input id="vis-slices" type="range" min="1" max="8" value="1" style="width:100%;accent-color:#087c73">
+<p><output id="vis-total" aria-live="polite">448 px · 1 slice · 784 patches · 196 visual rows</output></p>
+</aside>
+<script>
+(() => {
+ const side=document.getElementById('vis-side'), slices=document.getElementById('vis-slices');
+ function count(){
+  const n=(side.value/16)**2,t=Number(slices.value);
+  document.getElementById('vis-total').textContent=side.value+' px · '+t+(t===1?' slice':' slices')+' · '+(n*t).toLocaleString('en-US')+' patches · '+(n*t/4).toLocaleString('en-US')+' visual rows · '+(n*n*t).toLocaleString('en-US')+' attention scores per head per block';
+ }
+ [side,slices].forEach(el=>el.addEventListener('input',count));count();
+})();
+</script>
+<p>Doubling both spatial dimensions quadruples the number of decoder rows and multiplies vision attention scores by sixteen. Doubling the number of slices doubles both counts. Efficient kernels can compute attention without storing the full score matrix.</p>
+<h2 id="fusion">Insert features and preserve geometry</h2>
+<p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/processing_qwen4.py">chat processor</a> expands an image marker into one placeholder per merged vector. Video uses timestamped groups of placeholders, with a time derived from sampled frame indices and the source frame rate. For example, the midpoint of frames 8 and 12 at 20 fps is 0.5 seconds. The timestamp and boundary markers occupy additional positions.</p>
+<div class="equation">start 248053 → [248056 × 196] → end 248054<br>↓ replace the 196 image rows in order<br>start vector → [196 × 2048 features] → end vector</div>
+<p>For video, the placeholder is 248057. The model checks that the counts agree and scatters the features into the embedding sequence. Type IDs distinguish text, image and video. The entire sequence now has a common width, ready for causal decoding.</p>
+<p>One detail remains. The decoder uses three rotary coordinates for time, height and width. Text advances them together. A visual grid advances them independently. Imagine a 2 × 2 region occupying an entire miniature visual span, beginning at coordinate 5.</p>
+<table><thead><tr><th>Span</th><th>Time</th><th>Height</th><th>Width</th></tr></thead>
+<tbody><tr><td>Upper left → right</td><td>5, 5</td><td>5, 5</td><td>5, 6</td></tr>
+<tr><td>Lower left → right</td><td>5, 5</td><td>6, 6</td><td>5, 6</td></tr>
+<tr><td>Next text marker</td><td>7</td><td>7</td><td>7</td></tr></tbody></table>
+<p>Four rows advance the coordinate by only two. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4/modeling_qwen4.py">model implementation</a> stores the difference between the next coordinate and the physical sequence length for later decoding. In this example the offset is −2 if the preceding five positions were ordinary text. Causality still follows sequence order.</p>
+
+<footer><a href="tokens.html"><small>← Previous</small>Tokens & embeddings</a><a href="streams.html"><small>Next →</small>Gated residuals</a></footer></main>
+<dialog aria-label="Search guide"><form method="dialog"><input id="query" type="search" placeholder="Search chapters, concepts and equations" aria-label="Search" autofocus><button>Close</button></form><div id="results"></div></dialog></body></html>

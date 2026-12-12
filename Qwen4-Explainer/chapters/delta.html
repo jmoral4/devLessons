@@ -1,0 +1,73 @@
+<p class="lead">Suppose a document says the meeting is at six, then moves it to eight. How can a model correct the time without rereading the whole document? In 30 of Qwen4’s 40 layers, a token updates a small matrix that can learn associations on the fly.</p>
+<h2 id="delta-input">From one token to 32 memories</h2>
+<p>Start with the mixed, normalized vector <i>x</i> from the four residual streams. A learned projection turns it into three kinds of vectors. A <strong>key</strong> identifies the association to update, a <strong>value</strong> supplies its new content and a <strong>query</strong> asks for an association. These are learned directions. A head has no predefined field called “meeting time.”</p>
+<figure>
+<svg viewBox="0 0 600 368" role="img" aria-label="The input branches into local convolution of queries, keys and values, two scalar controls per value head, and a separate output gate. The recurrent state passes to the next time step." fill="#172d33" font-size="16" text-anchor="middle">
+<defs><marker id="delta-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+<g stroke="#087c73" stroke-width="2" fill="none" marker-end="url(#delta-tip)">
+<path d="M300 40V56H141V76"/><path d="M300 56H355V76"/><path d="M355 56H515V76"/>
+<path d="M141 134V154"/><path d="M141 192V221"/><path d="M355 134V221"/><path d="M515 134V167H592V326H461"/><path d="M235 280V304"/>
+<path d="M422 250H475"/>
+</g>
+<rect x="201" y="4" width="198" height="36" rx="8" fill="#d6f3ea"/><text x="300" y="28" font-weight="bold">Input · 2,048</text>
+<g fill="#fff1de"><rect x="10" y="78" width="262" height="56" rx="8"/><rect x="282" y="78" width="146" height="56" rx="8"/><rect x="438" y="78" width="154" height="56" rx="8"/></g>
+<text x="141" y="100" font-weight="bold">Q / K / V · 8,192</text><text x="141" y="122">16 / 16 / 32 heads</text>
+<text x="355" y="100" font-weight="bold">a, b · 32 each</text><text x="355" y="122">decay, write</text>
+<text x="515" y="100" font-weight="bold">z · 4,096</text><text x="515" y="122">output gate</text>
+<rect x="10" y="156" width="262" height="36" rx="8" fill="#d6f3ea"/><text x="141" y="179">4-tap causal conv + SiLU</text>
+<text x="365" y="179" text-anchor="start">α, β</text>
+<rect x="24" y="223" width="398" height="57" rx="8" fill="#172d33"/>
+<g fill="white"><text x="223" y="246" font-weight="bold">Decay → correct → read</text><text x="223" y="268">32 matrices of 128 × 128</text></g>
+<text x="534" y="246">State for</text><text x="534" y="266">next token</text>
+<rect x="10" y="306" width="449" height="42" rx="8" fill="#d6f3ea"/><text x="234" y="332">RMSNorm × σ(z) → concatenate → project to 2,048</text>
+</svg>
+<figcaption>One layer at one time step. Each of 16 query/key pairs drives two value heads. Their states and scalar controls are separate.</figcaption>
+</figure>
+<p>The 8,192 channels equal (16 + 16 + 32) × 128. A <strong>depthwise causal convolution</strong> applies a separate learned filter to each channel. At position <i>t</i> it weights the current sample and three preceding samples, zero-padding missing history. Then SiLU(<i>u</i>) = <i>u</i> σ(<i>u</i>) introduces a smooth nonlinearity. This gives a key access to local word order even before recurrence. No rotary transform is needed on this path.</p>
+<p>Queries and keys get L2 normalization, so their directions dominate matching. The implementation also divides the normalized query by √128. Values retain magnitude. In the following equations all vectors are columns and <i>q</i> includes that scale.</p>
+
+<h2 id="delta-rule">A write is a prediction error</h2>
+<p>Let <i>S</i> be one head’s previous 128 × 128 state, initially zero. The row index addresses a key coordinate and the column index a value coordinate. The mapping <i>S</i>ᵀ<i>k</i> predicts a value from a key. Four operations advance the computation by one token.</p>
+<div class="equation">D = α S<br>e = v − Dᵀ k<br>S′ = D + β k eᵀ<br>y = S′ᵀ q</div>
+<p><strong>Decay</strong> attenuates every entry. <strong>Prediction</strong> asks what the decayed memory already associates with this key. <strong>Correction</strong> adds an outer product, a rank-at-most-one update. <strong>Readout</strong> uses the updated matrix, so the current token can affect its own output.</p>
+<p>Three projections of <i>x</i> bypass the convolution. Per value head, two scalars <i>a</i> and <i>b</i> set the retention and learning rate. With learned head constants A<sub>log</sub> and d, the parameterization is</p>
+<div class="equation">α = exp(−exp(A<sub>log</sub>) · softplus(a + d))<br>β = σ(b) &nbsp; &nbsp; softplus(u) = ln(1 + exp(u))</div>
+<p>A larger positive <i>a</i> accelerates forgetting. A larger <i>b</i> writes more of the error. The third projection gives a 128-vector <i>z</i> per value head. After the read, Qwen4 multiplies RMSNorm(<i>y</i>) elementwise by σ(<i>z</i>). Closing this gate can hide a feature from the residual streams while preserving it for a later read. The 32 results concatenate to width 4,096, then a learned linear map returns to width 2,048.</p>
+
+<h2 id="delta-lab">Experiment with an overwrite</h2>
+<p>Reduce the memory to two key coordinates and one scalar value. The first key stores 6, the second stores 4. Write 8 to the first key. Adjust retention and write strength independently. Endpoints represent limiting cases.</p>
+<figure id="delta-demo">
+<label style="display:block">Retention α &nbsp; <input type="range" min="0" max="100" value="100" id="delta-a" style="accent-color:#087c73;vertical-align:middle"> <output for="delta-a">1.00</output></label>
+<label style="display:block">Write β &nbsp; <input type="range" min="0" max="100" value="50" id="delta-b" style="accent-color:#087c73;vertical-align:middle"> <output for="delta-b">0.50</output></label>
+<svg viewBox="0 0 600 192" role="img" aria-label="Two rows of memory before decay, after decay and after a correction along the first key" font-size="16" fill="#172d33">
+<g font-weight="bold"><text x="90" y="34">Previous</text><text x="267" y="34">After decay</text><text x="443" y="34">After write</text></g>
+<text x="4" y="77">Key 1</text><text x="4" y="134">Key 2</text>
+<g fill="#ecf2f1"><rect x="90" y="54" width="144" height="34"/><rect x="267" y="54" width="144" height="34"/><rect x="443" y="54" width="144" height="34"/><rect x="90" y="111" width="144" height="34"/><rect x="267" y="111" width="144" height="34"/><rect x="443" y="111" width="144" height="34"/></g>
+<g fill="#ffc7ac"><rect x="90" y="54" width="108" height="34"/><rect data-bar="" x="267" y="54" width="108" height="34"/><rect data-bar="" x="443" y="54" width="126" height="34"/></g>
+<g fill="#9be0cc"><rect x="90" y="111" width="72" height="34"/><rect data-bar="" x="267" y="111" width="72" height="34"/><rect data-bar="" x="443" y="111" width="72" height="34"/></g>
+<g font-weight="bold"><text x="99" y="77">6.00</text><text data-value="" x="276" y="77">6.00</text><text data-value="" x="452" y="77">7.00</text><text x="99" y="134">4.00</text><text data-value="" x="276" y="134">4.00</text><text data-value="" x="452" y="134">4.00</text></g>
+<text x="90" y="177">k = (1, 0)ᵀ</text><text x="267" y="177">v = 8</text><text x="443" y="177">Scale 0 to 8</text>
+</svg>
+<figcaption aria-live="polite">First key = 6.00 + 0.50 × (8 − 6.00) = 7.00. Second key = 4.00.</figcaption>
+</figure>
+<script>
+(function(){
+ const lab=document.getElementById('delta-demo'), sliders=lab.querySelectorAll('input'), fmt=x=>x.toFixed(2);
+ function update(){
+  const [a,b]=Array.from(sliders,s=>Number(s.value)/100), p=6*a, w=p+b*(8-p);
+  lab.querySelectorAll('output').forEach((o,i)=>o.value=fmt(i?b:a));
+  const vals=[p,w,4*a,4*a];
+  lab.querySelectorAll('[data-bar]').forEach((r,i)=>r.setAttribute('width',18*vals[i]));
+  lab.querySelectorAll('[data-value]').forEach((t,i)=>t.textContent=fmt(vals[i]));
+  lab.querySelector('figcaption').textContent='First key = '+fmt(p)+' + '+fmt(b)+' × (8 − '+fmt(p)+') = '+fmt(w)+'. Second key = '+fmt(4*a)+'.';
+ }
+ lab.addEventListener('input',update);update();
+})();
+</script>
+<p>Why does the second key escape the write? For any probe <i>u</i>, the change relative to the decayed state is β(<i>k</i>ᵀ<i>u</i>)<i>e</i>. Orthogonal keys have zero overlap. For a unit probe equal to the write key, β = 1 replaces the old prediction exactly. Correlated keys experience interference. These probes measure associations directly, before query scaling or output gates.</p>
+<details><summary>Derive the rule as a gradient step</summary><p>Take the loss ½‖Dᵀk − v‖². Differentiating with respect to D yields k(Dᵀk − v)ᵀ. Subtract β times this gradient to get S′. The update changes the temporary state for this sequence. The projection weights remain fixed during generation.</p></details>
+
+<h2 id="delta-cost">What stays in memory?</h2>
+<p>One sequence needs 32 × 128 × 128 = 524,288 state entries per recurrent layer. At four bytes each that is 2 MiB, or 60 MiB across all 30 such layers, plus short convolution buffers. Doubling the prompt length doubles the number of recurrent updates and leaves this state size unchanged. This calculation excludes model weights, temporary tensors and the ten sparse attention caches.</p>
+<p>During one-token decoding, directly applying the recurrence is natural. During prefill, each update is affine in the previous state, S′ = α(I − βkkᵀ)S + βkvᵀ. Affine maps compose associatively. Chunked kernels exploit this structure to batch work inside a chunk and carry a boundary state to the next one. The <a href="https://arxiv.org/abs/2412.06464">Gated Delta Networks paper</a> develops the efficient triangular matrix formulation.</p>
+<p>To trace the actual gates and grouped heads, compare <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4/modeling_qwen4.py#L684-L923">the recurrent reference and layer implementation</a> with the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">checkpoint settings</a>. A fixed matrix cannot provide a separate address for every past position. The fourth layer of each group keeps those addresses available.</p>

@@ -1,0 +1,64 @@
+<p class="lead">A token enters the decoder as a vector of 2,048 numbers. Qwen4 copies it four times. The four copies can evolve differently even though the model runs each attention or expert block only once.</p>
+
+<h2 id="residual">Why keep the old vector?</h2>
+<p>Start with a conventional pre-normalized Transformer. Let <em>x</em> be the current state and <em>F</em> a learned operation. A residual connection adds the result back to the input, giving <code>x′ = x + F(norm(x))</code>. A layer can preserve a useful feature by contributing zero to that coordinate. During training, differentiation gives an identity term in the Jacobian, so there is a direct path for gradients even through many layers.</p>
+<p>In this decoder, each position carries four of those paths. Write them as rows of <strong>H ∈ ℝ<sup>4 × 2048</sup></strong>. In memory they are packed into 8,192 channels per position. Each sublayer has two decisions to make. Which features should it read from the four rows? How much of its result should it add back to each row?</p>
+
+<figure>
+<svg viewBox="0 0 600 308" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four horizontal residual paths send features to one gated read, run one sublayer, then receive four scaled copies of the result.">
+  <defs><marker id="stArrow" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+  <g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#stArrow)">
+    <path d="M51 40H553"/><path d="M51 75H553"/><path d="M51 110H553"/><path d="M51 145H553"/>
+    <path d="M75 40V195"/><path d="M101 75V195"/><path d="M127 110V195"/><path d="M153 145V195"/>
+    <path d="M187 227H231"/><path d="M372 227H413"/>
+  </g>
+  <g fill="#087c73"><circle cx="75" cy="40" r="4"/><circle cx="101" cy="75" r="4"/><circle cx="127" cy="110" r="4"/><circle cx="153" cy="145" r="4"/></g>
+  <path d="M446 197V145M472 197V110M498 197V75M524 197V40" fill="none" stroke="#e77250" stroke-width="2"/>
+  <g fill="#fff1de" stroke="#e77250"><circle cx="446" cy="145" r="11"/><circle cx="472" cy="110" r="11"/><circle cx="498" cy="75" r="11"/><circle cx="524" cy="40" r="11"/><rect x="415" y="197" width="140" height="60" rx="8"/></g>
+  <rect x="41" y="197" width="146" height="60" rx="8" fill="#d6f3ea" stroke="#087c73"/><rect x="234" y="197" width="138" height="60" rx="8" fill="#172d33"/>
+  <g text-anchor="middle" font-size="16" fill="#172d33">
+    <text x="28" y="45">H₁</text><text x="28" y="80">H₂</text><text x="28" y="115">H₃</text><text x="28" y="150">H₄</text>
+    <text x="576" y="45">H′₁</text><text x="576" y="80">H′₂</text><text x="576" y="115">H′₃</text><text x="576" y="150">H′₄</text>
+    <text x="524" y="45">+</text><text x="498" y="80">+</text><text x="472" y="115">+</text><text x="446" y="150">+</text>
+    <text x="114" y="222" font-weight="bold">Read</text><text x="114" y="243">8,192 gates</text>
+    <text x="303" y="222" fill="white" font-weight="bold">One block</text><text x="303" y="243" fill="white">F(x) → y</text>
+    <text x="485" y="222" font-weight="bold">Write</text><text x="485" y="243">4 scales × y</text>
+    <text x="300" y="288" font-size="14">Both sets of gates are computed from the incoming state.</text>
+  </g>
+</svg>
+<figcaption>One sublayer at one position. The long lines carry the original vectors unchanged up to the addition. If F mixes tokens it also receives the reads from other positions, subject to causality.</figcaption>
+</figure>
+
+<h2 id="grouped-norm">Normalize each stream separately</h2>
+<p>The root mean square measures a vector’s typical magnitude. Each stream gets its own denominator. A large activation in row 1 therefore cannot shrink row 2 through the normalization denominator. For row <em>i</em>, feature <em>j</em> and width <em>d</em> = 2,048, the text mixer computes</p>
+<div class="equation">Nᵢⱼ = (1 + wᵢⱼ) Hᵢⱼ / √(10⁻⁶ + Σₖ Hᵢₖ² / d)</div>
+<p>The learned parameter <em>w</em> offsets a unit gain. This RMSNorm computes in float32, then casts back to the activation type. Unlike LayerNorm it keeps the mean. For example, [3, 4] with zero gain offsets has RMS √12.5 and becomes approximately [0.849, 1.131]. Both entries remain positive. The small constant keeps division well-defined for an all-zero stream.</p>
+
+<h2 id="read-write">Read by feature, write by stream</h2>
+<p>Flatten N into a column <em>n</em>. The sigmoid σ(z) = 1/(1 + e<sup>−z</sup>) gives a gate between zero and one. SiLU(z) = z σ(z) provides a smooth nonlinearity between two projections.</p>
+<div class="equation">r = SiLU(W<sub>down</sub> n / 4) &nbsp; ∈ ℝ²⁵⁶<br>
+G = reshape(σ(W<sub>up</sub> r), 4 × 2048)<br>
+x = ¼ Σᵢ Gᵢ ⊙ Nᵢ &nbsp; ∈ ℝ²⁰⁴⁸</div>
+<p>The 256-wide bottleneck uses 2 × 8,192 × 256 = 4,194,304 matrix weights. A direct square projection would use 67,108,864. The symbol ⊙ denotes elementwise multiplication. Gates do not have to sum to one. If all gate logits are zero, the read is half the mean of the normalized streams.</p>
+<div class="equation">a = 2 σ(W<sub>inject</sub> n / 4) &nbsp; ∈ ℝ⁴<br>
+y = F(x) &nbsp; ∈ ℝ²⁰⁴⁸<br>
+H′ᵢ = Hᵢ + aᵢ y</div>
+<p>The injection matrix has four rows and 8,192 columns. A zero logit gives unit injection. Suppose four identical streams all have 2 in one coordinate and the block returns −0.4 there. With scales [0.5, 1, 1.5, 0.25], the next coordinates are [1.8, 1.6, 1.4, 1.9]. A single shared update has broken the initial symmetry. Within a stream, every coordinate gets the same scale. Across the four rows the update is an outer product <em>a y</em><sup>T</sup> of rank at most one.</p>
+
+<h2 id="decoder-order">Put the two sublayers in order</h2>
+<figure>
+<svg viewBox="0 0 600 180" role="img" aria-label="The second layer adds PLE first. Every layer then wraps its token mixer and its MoE in two independent gated residual connections.">
+  <g stroke="#087c73" fill="none" stroke-width="2"><path d="M13 99H583m-8-6 8 6-8 6"/><path d="M78 55V87l-5-7m5 7 5-7"/></g>
+  <rect x="12" y="12" width="132" height="43" rx="7" fill="#fff1de" stroke="#e77250"/><circle cx="78" cy="99" r="12" fill="#fff1de" stroke="#e77250"/>
+  <g fill="#d6f3ea" stroke="#087c73"><rect x="149" y="64" width="184" height="70" rx="7"/><rect x="371" y="64" width="184" height="70" rx="7"/></g>
+  <g text-anchor="middle" font-size="15" fill="#172d33">
+    <text x="78" y="39">PLE · layer 2</text><text x="78" y="104">+</text>
+    <text x="241" y="92" font-weight="bold">DeltaNet or QSA</text><text x="241" y="115">Read → mix → add</text>
+    <text x="463" y="92" font-weight="bold">Mixture of experts</text><text x="463" y="115">Read → route → add</text>
+    <text x="241" y="161">Across positions</text><text x="463" y="161">Within a position</text>
+  </g>
+</svg>
+<figcaption>One of 40 decoder layers. Each green box expands to the first diagram with independent weights. The second read sees the first update.</figcaption>
+</figure>
+<p>Count layers from one. Only layer 2 adds the <a href="ple.html">n-gram embedding branch</a> before the first read. Layers 1–3 use <a href="delta.html">Gated DeltaNet</a> and layer 4 uses <a href="qsa.html">Qwen Sparse Attention</a>. Repeat this quartet ten times, with distinct parameters. Every layer then applies a <a href="experts.html">mixture of experts</a>. After 80 read–write operations, a final mixer performs only the normalized gated read. Its 2,048 outputs per position feed the vocabulary projection.</p>
+<aside>Compare the general <a href="https://arxiv.org/abs/2409.19606">Hyper-Connections paper</a> with the <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1357-L1433">Qwen4 gated residual and decoder code</a>. In this implementation, the bypass itself is an identity. Cross-stream interaction occurs through the gates and shared block.</aside>

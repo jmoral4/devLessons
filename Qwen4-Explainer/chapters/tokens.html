@@ -1,0 +1,88 @@
+<p class="lead">Consider the phrase “Write a Python function”. The model receives four integers for these words, plus a record of who said them. Follow the third integer from its first byte to its 2,048 learned coordinates.</p>
+
+<h2 id="protocol">A conversation has a grammar</h2>
+<p>The application provides an ordered list of messages with roles and content. Qwen4’s chat encoder inserts boundaries, role names, newlines and a prefix that cues the next assistant turn. A reasoning setting can change this prefix and the system text. That changes what the model conditions on, even when the user’s question stays fixed.</p>
+<figure>
+<svg viewBox="0 0 600 224" role="img" aria-label="A user turn starts with ID 248045, then the role, newline, message, end marker and newline. The assistant prefix starts a new turn.">
+ <g fill="#172d33" font-family="system-ui" font-size="15">
+ <text x="10" y="20" font-weight="bold">User turn</text>
+ <text x="10" y="136" font-weight="bold">Assistant prefix · high reasoning effort</text>
+ <path fill="#d6f3ea" d="M10 33h92v68H10zM426 33h92v68h-92zM10 149h92v68H10zM324 149h106v68H324z"/>
+ <path fill="#fff1de" d="M108 33h76v68h-76zM190 33h60v68h-60zM524 33h66v68h-66zM108 149h138v68H108zM252 149h66v68h-66z"/>
+ <rect x="256" y="33" width="164" height="68" fill="#172d33"/>
+ <g text-anchor="middle">
+ <text x="56" y="60">start</text><text x="146" y="60">user</text><text x="220" y="60">↵</text>
+ <text x="338" y="60" fill="white">Write a Python …</text><text x="472" y="60">end</text><text x="557" y="60">↵</text>
+ <text x="56" y="85">248045</text><text x="146" y="85">846</text><text x="220" y="85">198</text>
+ <text x="338" y="85" fill="white">7734 · 264 · 12654 …</text><text x="472" y="85">248046</text><text x="557" y="85">198</text>
+ <text x="56" y="176">start</text><text x="177" y="176">assistant</text><text x="285" y="176">↵</text><text x="377" y="176">&lt;think&gt;</text>
+ <text x="56" y="201">248045</text><text x="177" y="201">74455</text><text x="285" y="201">198</text><text x="377" y="201">248068</text>
+ <text x="511" y="189" fill="#087c73">→ predict next</text>
+ </g></g>
+</svg>
+<figcaption>Excerpt from the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/README-tokenizer.md">reference encoding trace</a>. Green cells are protocol markers. The preceding system turn and part of the request are omitted.</figcaption>
+</figure>
+<p>Why encode structured messages directly? In the reference example, the user types a space followed by <code>&lt;think&gt;</code>. Those bytes yield IDs <code>361, 26003, 29</code>. At the assistant boundary the encoder inserts a single control ID, <code>248068</code>. Flattening everything to a string first can lose that distinction. On the return path the parser recovers answer text, reasoning fields and tool calls from generated IDs. A separate application must execute a requested tool.</p>
+
+<h2 id="bpe">Reconstruct a real token</h2>
+<p>Qwen4 inherits Qwen3.5’s byte-pair encoding (BPE) vocabulary. A regular expression first splits ordinary text into pieces. Inside each piece, start with UTF-8 bytes. At each step, inspect adjacent pairs and join the eligible pair whose concatenation has the lowest learned rank. Stop when no join is available. Training established the ranks by learning common byte combinations. Encoding uses a fixed table, so repeating a phrase in your prompt cannot teach the tokenizer a new merge.</p>
+<figure>
+ <svg viewBox="0 0 600 139" role="img" aria-label="Step through the byte-pair encoding of Python with a leading space. The first merge joins o and n.">
+ <g id="bpe-tiles"></g>
+ <text id="bpe-action" x="300" y="121" text-anchor="middle" font-family="system-ui" fill="#172d33" font-size="16">The final token includes the leading space.</text>
+ </svg>
+ <label for="bpe-step">Merge step <output id="bpe-counter">0 / 6</output></label>
+ <input style="width:100%;accent-color:#087c73" id="bpe-step" type="range" min="0" max="6" step="1" value="0">
+ <figcaption>Slide through the ranks from the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/tiktoken.model">released vocabulary</a>. The symbol ␠ marks a space. Green marks the next pair. The merges are on → th → ␠P → thon → ␠Py → ␠Python.</figcaption>
+</figure>
+<script>
+(() => {
+ const ranks = {'␠':220,'␠P':387,'␠Py':5187,'␠Python':12654,P:47,Py:13432,Python:29292,y:88,yt:15934,yth:74267,ython:26033,t:83,th:337,thon:4438,h:71,ho:5968,hon:78738,o:78,on:263,n:77};
+ const slider=document.getElementById('bpe-step');
+ function draw(){
+  const parts=[...'␠Python'];
+  let idx, best;
+  for(let j=0;j<=Number(slider.value);j++){
+   best=Infinity; idx=-2;
+   for(let i=0;i<parts.length-1;i++){
+    const rank=ranks[parts[i]+parts[i+1]];
+    if(rank<best){best=rank;idx=i}
+   }
+   if(j<Number(slider.value)) parts.splice(idx,2,parts[idx]+parts[idx+1]);
+  }
+  const w=588/parts.length;
+  document.getElementById('bpe-tiles').innerHTML=parts.map((p,i)=>
+   '<g transform="translate('+(6+i*w)+' 8)" text-anchor="middle" font-family="monospace" fill="#172d33"><rect width="'+(w-4)+'" height="79" rx="7" fill="'+([idx,idx+1].includes(i)||parts.length===1?'#d6f3ea':'#fff1de')+'"/><text x="'+(w/2-2)+'" y="33" font-size="21">'+p+'</text><text x="'+(w/2-2)+'" y="60" font-size="16">'+ranks[p]+'</text></g>').join('');
+  const msg=idx<0?'Done · one token, ID 12654':'Next merge  '+parts[idx]+' + '+parts[idx+1]+' → '+(parts[idx]+parts[idx+1])+'  ·  rank '+best;
+  document.getElementById('bpe-action').textContent=msg;
+  document.getElementById('bpe-counter').textContent=slider.value+' / 6';
+  slider.setAttribute('aria-valuetext',slider.value+' of 6. '+msg);
+ }
+ slider.addEventListener('input',draw);draw();
+})();
+</script>
+<p>Remove the space and <code>Python</code> has ID 29292. A text editor can show nearly identical words while the model sees different rows. Conversely, a single Unicode character may span several tokens. To reconstruct text, concatenate the byte strings before decoding UTF-8.</p>
+
+<h2 id="lookup">From an address to a vector</h2>
+<p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/tokenization_qwen4.py">tokenizer</a> allocates 248,044 ordinary IDs and 276 special or reserved slots. Treat the ID as a row address in a learned matrix E. The numerical distance between addresses carries no semantic meaning.</p>
+<div class="equation">E ∈ ℝ<sup>248320 × 2048</sup> &nbsp; · &nbsp; X[b,t,:] = E[ID[b,t],:]</div>
+<figure>
+<svg viewBox="0 0 600 200" role="img" aria-label="Four token addresses gather four rows from a much larger embedding matrix">
+ <defs><pattern id="tokrows" patternUnits="userSpaceOnUse" width="11" height="8"><rect width="10" height="7" fill="#cededb"/></pattern></defs>
+ <g font-family="system-ui" font-size="15" fill="#172d33">
+ <text x="10" y="18">Tokens</text><text x="188" y="18">Table E · rows skipped</text><text x="415" y="18">X · prompt order</text>
+ <rect x="188" y="32" width="154" height="160" fill="url(#tokrows)"/>
+ <path stroke="#087c73" fill="none" stroke-width="1.7" d="M155 56L188 144H342L410 56M155 91L188 48H342L410 91M155 161L188 92H342L410 161"/>
+ <path stroke="#e77250" fill="none" stroke-width="2" d="M155 126L188 176H342L410 126"/>
+ <path fill="#087c73" d="M188 138h154v12H188zM188 42h154v12H188zM188 86h154v12H188zM410 46h180v20H410zM410 81h180v20H410zM410 151h180v20H410z"/>
+ <path fill="#e77250" d="M188 170h154v12H188zM410 116h180v20H410z"/>
+ <text x="10" y="61">Write</text><text x="10" y="96">␠a</text><text x="10" y="131">␠Python</text><text x="10" y="166">␠function</text>
+ <g text-anchor="end"><text x="146" y="61">7734</text><text x="146" y="96">264</text><text x="146" y="131">12654</text><text x="146" y="166">709</text></g>
+ <text x="500" y="193" text-anchor="middle">2,048 values per row</text>
+ </g>
+</svg>
+<figcaption>A gather operation gives the same result as multiplying a one-hot matrix by E, without materializing 248,320 columns of mostly zeros.</figcaption>
+</figure>
+<p>For batch size B and padded length L the output shape is [B, L, 2048]. The table alone holds 508,559,360 parameters. At two bytes per parameter that is exactly 970 MiB. The language model’s output projection has separate weights, so learning to recognize a token and learning to emit it can change independently.</p>
+<p>The same ID starts with the same embedding in “Python function” and “Python habitat” given identical leading spacing. With causal processing, the representation at that token cannot yet see either following word. It is the later rows that can combine both clues.</p>
+<aside><strong>Keep the side inputs.</strong> A padding mask distinguishes real positions from batch filler. Position coordinates drive rotary transformations later. The original token IDs also feed the <a href="ple.html">n-gram path</a>. For an image or video, the processor supplies a grid and pixel data so the model can replace designated rows before layer one.</aside>

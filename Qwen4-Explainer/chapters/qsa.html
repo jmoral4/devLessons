@@ -1,0 +1,87 @@
+<p class="lead">A recurrent state can carry the gist of a paragraph. What if the answer hinges on one character in a serial number far back in the prompt? Every fourth decoder layer keeps individual token records and learns which groups to inspect.</p>
+<h2 id="qsa-basics">What ordinary attention computes</h2>
+<p>At position <i>t</i>, take the current query <i>q</i> and compare it with a key <i>k</i> at each eligible position <i>j</i>. A dot product measures compatibility. Scaling by √<i>d</i> keeps scores from growing too quickly with head width. For independent unit-variance coordinates, the unscaled dot product has variance <i>d</i>. Softmax converts these scores to nonnegative weights summing to one. Each value <i>v</i> contributes in proportion to its weight.</p>
+<div class="equation">sⱼ = qᵀ kⱼ / √d<br>pⱼ = exp(sⱼ) / Σ<sub>i∈J</sub> exp(sᵢ)<br>y = Σ<sub>j∈J</sub> pⱼ vⱼ</div>
+<p>With dense causal attention the allowed set <i>J</i> contains every valid position through <i>t</i>. Putting −∞ in the other score slots before softmax gives them weight zero. This <strong>causal mask</strong> lets a training pass process many positions at once without revealing future answers. For stable numerical evaluation subtract the maximum allowed score before exponentiating. The common factor cancels.</p>
+<figure>
+<svg viewBox="0 0 600 217" role="img" aria-label="Scores zero, log two, zero and a masked future score become probabilities one quarter, one half, one quarter and zero. Applying these to scalar values two, eight and six gives six." font-size="16" text-anchor="middle" fill="#172d33">
+<rect x="262" y="8" width="100" height="158" rx="8" fill="#d6f3ea"/><rect x="480" y="8" width="107" height="158" rx="8" fill="#fff1de"/>
+<g text-anchor="start" font-weight="bold"><text x="12" y="32">Position</text><text x="12" y="72">Score</text><text x="12" y="112">Weight</text><text x="12" y="152">Value</text></g>
+<g font-weight="bold"><text x="201" y="32">1</text><text x="312" y="32">2</text><text x="423" y="32">3 · now</text><text x="534" y="32">4 · future</text></g>
+<text x="201" y="72">0</text><text x="312" y="72">ln 2</text><text x="423" y="72">0</text><text x="534" y="72">−∞</text>
+<text x="201" y="112">0.25</text><text x="312" y="112">0.50</text><text x="423" y="112">0.25</text><text x="534" y="112">0</text>
+<text x="201" y="152">2</text><text x="312" y="152">8</text><text x="423" y="152">6</text><text x="534" y="152">99</text>
+<path d="M12 42H588M12 171H588" stroke="#cededb"/><text x="300" y="200" font-weight="bold">0.25 × 2 + 0.50 × 8 + 0.25 × 6 = 6</text>
+</svg>
+<figcaption>One value coordinate of one head. Even a huge future value has no influence. In Qwen Sparse Attention (QSA), unselected past tokens also receive zero weight.</figcaption>
+</figure>
+
+<h2 id="qsa-position">Encode distance by rotating coordinates</h2>
+<p>A dot product alone has no position argument. Rotary position embedding (RoPE) rotates pairs of query and key features before the dot product. Let R(φ) be a planar rotation. If two positions use the same frequency ω, the absolute angles cancel down to a difference.</p>
+<div class="equation">(R(mω)q)ᵀ R(nω)k = qᵀ R((n − m)ω)k</div>
+<figure>
+<svg viewBox="0 0 600 198" role="img" aria-label="Two unit vectors rotate together by 45 degrees, leaving the same angular separation and dot product" fill="#172d33" font-size="16" text-anchor="middle">
+<g stroke="#cededb" fill="none"><circle cx="115" cy="87" r="72"/><circle cx="485" cy="87" r="72"/><path d="M33 87H197M115 7V167M403 87H567M485 7V167"/></g>
+<g fill="none" stroke-linecap="round"><path stroke="#087c73" stroke-width="5" d="M115 87H187M485 87L535.9 36.1"/><path stroke="#e77250" stroke-width="5" d="M115 87L151 24.65M485 87L466.36 17.45"/><path stroke="#172d33" stroke-width="2" d="M140 87A25 25 0 0 0 127.5 65.35M502.68 69.32A25 25 0 0 0 478.53 62.85"/></g>
+<g font-weight="bold"><text x="204" y="91">q</text><text x="163" y="19">k</text><text x="552" y="34">q</text><text x="449" y="19">k</text><text x="300" y="77">Both +45° →</text></g>
+<text x="300" y="102">cos(60°) = 0.5</text><text x="115" y="188">0° and 60°</text><text x="485" y="188">45° and 105°</text>
+</svg>
+<figcaption>One idealized pair. A head combines many such dot products at different angular speeds, plus features left unrotated.</figcaption>
+</figure>
+<p>Qwen4 rotates the first 64 of 256 main-head coordinates. Pair <i>i</i> with <i>i</i> + 32 for 0 ≤ <i>i</i> &lt; 32, using ωᵢ = 10,000,000<sup>−2i/64</sup>. The same 64 rotated coordinates fit inside the 128-dimensional index heads. The remaining features bypass the rotation. The <a href="https://arxiv.org/abs/2104.09864">RoFormer paper</a> derives the relative-position identity in detail.</p>
+<p><strong>Multimodal RoPE</strong> interleaves temporal, height and width frequencies, cycling T, H, W ten times and ending T, H. The 32 angles thus use 11, 11 and 10 coordinate slots. Text uses the same position on all three axes. For visual tokens, the <a href="vision.html">grid position</a> can differ by axis, so vertical and horizontal displacements affect different pairs. Visibility still follows sequence order.</p>
+
+<h2 id="qsa-index">Find blocks, then read tokens</h2>
+<p>QSA computes two sets of projections from the same 2,048-wide input. Its <strong>indexer</strong> cheaply ranks four-token blocks. The <strong>main attention</strong> computes the weighted sum on individual selected positions. The indexer has no value projection and contributes no values directly.</p>
+<figure>
+<svg viewBox="0 0 600 325" role="img" aria-label="An indexer averages four keys per block, scores them with four queries, and passes positions to sixteen main heads that use original keys and values" font-size="16" fill="#172d33" text-anchor="middle">
+<defs><marker id="qsa-tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+<g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#qsa-tip)"><path d="M300 38V50H136V70"/><path d="M300 50H464V70"/><path d="M136 122V144"/><path d="M136 193V219"/><path d="M464 122V219"/><path d="M253 244H345"/><path d="M464 269V288"/></g>
+<rect x="205" y="3" width="190" height="35" fill="#172d33" rx="8"/><text x="300" y="26" fill="white">Layer input</text>
+<g fill="#d6f3ea"><rect x="19" y="72" width="234" height="50" rx="8"/><rect x="19" y="146" width="234" height="47" rx="8"/><rect x="19" y="221" width="234" height="48" rx="8"/></g>
+<g fill="#fff1de"><rect x="347" y="72" width="234" height="50" rx="8"/><rect x="347" y="221" width="234" height="48" rx="8"/></g>
+<g font-weight="bold"><text x="136" y="92">Index · width 128</text><text x="464" y="92">Main · width 256</text><text x="136" y="176">Pool 4 keys per block</text><text x="136" y="251">Top blocks + tail</text><text x="464" y="251">Token softmax × V</text></g>
+<text x="136" y="113">4 Q · 1 K</text><text x="464" y="113">16 Q · 2 K · 2 V</text>
+<text x="204" y="212">Score</text><text x="299" y="235">Indices</text><text x="482" y="176" text-anchor="start">Full K, V</text><text x="464" y="310">Gate → project</text>
+</svg>
+<figcaption>The left path chooses a shared set of token addresses. The right path lets each main query head assign its own attention weights to those addresses.</figcaption>
+</figure>
+<h3>1. Compress the keys</h3>
+<p>Project four index queries and one shared index key per token. Apply per-head RMSNorm and rotary position to queries. For a complete block, average its four raw keys, normalize that mean, then rotate using the <em>first</em> position’s coordinates. This order matters. Rotating four vectors by different angles before averaging could cause cancellations.</p>
+<h3>2. Score and select</h3>
+<p>Against a pooled key K<sub>g</sub>, each index query casts a nonnegative vote. Clipping each dot product at zero prevents one strongly negative head from cancelling another head’s positive evidence.</p>
+<div class="equation">score(g) = (1 / √128) Σ<sub>h=1…4</sub> max(0, qₕᵀ K<sub>g</sub>)</div>
+<p>Exclude future and incomplete blocks before ranking. Expand the best 512 complete blocks back into up to 2,048 original positions. Append the unfinished block’s zero to three positions outside the budget. Padding consumes no positions. Once a block fills, it must compete for selection.</p>
+<figure id="qsa-demo">
+<label>Block budget &nbsp; <input id="qsa-k" type="range" min="1" max="5" value="2" style="accent-color:#087c73;vertical-align:middle"> <output for="qsa-k">2</output></label>
+<svg viewBox="0 0 600 130" fill="#172d33" font-size="16" text-anchor="middle" role="img" aria-label="Five blocks of four tokens ranked by example scores and a two-token tail. The highest-scoring blocks are highlighted.">
+<g transform="translate(8 0)"><text x="43" y="29">Block 1</text><g data-slot="0" fill="#e3eaea"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3"/><rect x="66" y="45" width="19" height="35" rx="3"/></g><text x="43" y="111">0.2</text></g>
+<g transform="translate(106 0)"><text x="43" y="29">Block 2</text><g data-slot="1" fill="#9be0cc"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3"/><rect x="66" y="45" width="19" height="35" rx="3"/></g><text x="43" y="111">0.9</text></g>
+<g transform="translate(204 0)"><text x="43" y="29">Block 3</text><g data-slot="2" fill="#e3eaea"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3"/><rect x="66" y="45" width="19" height="35" rx="3"/></g><text x="43" y="111">0.4</text></g>
+<g transform="translate(302 0)"><text x="43" y="29">Block 4</text><g data-slot="3" fill="#9be0cc"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3"/><rect x="66" y="45" width="19" height="35" rx="3"/></g><text x="43" y="111">0.7</text></g>
+<g transform="translate(400 0)"><text x="43" y="29">Block 5</text><g data-slot="4" fill="#e3eaea"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3"/><rect x="66" y="45" width="19" height="35" rx="3"/></g><text x="43" y="111">0.1</text></g>
+<g transform="translate(498 0)"><text x="43" y="29">Tail</text><g data-slot="5" fill="#ffc7ac"><rect x="0" y="45" width="19" height="35" rx="3"/><rect x="22" y="45" width="19" height="35" rx="3"/><rect x="44" y="45" width="19" height="35" rx="3" visibility="hidden"/><rect x="66" y="45" width="19" height="35" rx="3" visibility="hidden"/></g><text x="43" y="111">—</text></g>
+</svg>
+<figcaption aria-live="polite">Blocks 2, 4 plus the two-token tail give 10 visible tokens out of 22.</figcaption>
+</figure>
+<script>
+(function(){
+ const lab=document.getElementById('qsa-demo'), slider=lab.querySelector('input'), scores=[.2,.9,.4,.7,.1];
+ function select(){
+  const k=Number(slider.value), chosen=[0,1,2,3,4].sort((a,b)=>scores[b]-scores[a]).slice(0,k).sort((a,b)=>a-b);
+  lab.querySelector('output').value=k;
+  lab.querySelectorAll('[data-slot]').forEach((g,i)=>g.setAttribute('fill',i===5?'#ffc7ac':chosen.includes(i)?'#9be0cc':'#e3eaea'));
+  lab.querySelector('figcaption').textContent=(k===1?'Block ':'Blocks ')+chosen.map(i=>i+1).join(', ')+' plus the two-token tail give '+(4*k+2)+' visible tokens out of 22.';
+ }
+ slider.addEventListener('input',select);select();
+})();
+</script>
+<p>These are illustrative scores with a reduced budget. Raise it to five and every token is eligible, which is how the real model behaves on a 22-token prefix. Lower it to one. A useful key in block 3 would be missed even if it were the best individual match. Pooling trades retrieval precision for fewer expensive comparisons.</p>
+<h3>3. Read and gate</h3>
+<p>The main query projection emits 16 pairs of 256-wide vectors, one query and one output gate per head. Separate projections emit two keys and two values of width 256 each. Per-head RMSNorm and RoPE apply to queries and keys. Values bypass both. Under <a href="https://arxiv.org/abs/2305.13245">grouped-query attention</a>, heads 1–8 share the first key/value pair and heads 9–16 share the second.</p>
+<p>For each head, evaluate the opening softmax equations with √256 = 16 and the selected positions. Concatenate the 16 outputs, multiply elementwise by the sigmoid of the corresponding gate coordinates, then project 4,096 features back to 2,048. The result returns to the residual streams.</p>
+<h2 id="qsa-cost">Which costs still grow?</h2>
+<p>At 1,048,576 valid tokens, one query can rank 262,144 pooled keys while reading only 2,048 individual positions in the main attention. Each new query still scans a number of index keys proportional to prefix length. Summed over a full prefill, that index scoring term is quadratic. Efficient sparse kernels matter because a dense implementation can compute every score and mask most of them afterward.</p>
+<p>Any old block might win on the next step. Retain the original keys and values, compressed index keys and unfinished index state. At BF16, main K and V alone cost 2 × 2 × 256 × 2 = 2,048 bytes per token per layer, or 20 GiB for ten layers at maximum length and batch one. This excludes the indexer and all other memory.</p>
+<details><summary>Check yourself · How many positions can a query see at length 2,052?</summary><p>There are 513 complete groups with no tail. Only 512 win, so 2,048 positions remain. At length 2,051, all 512 groups plus three tail positions were available. The number of eligible positions can drop as the prefix grows.</p></details>
+<p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">checkpoint configuration</a> fixes these widths and budgets. Inspect <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4/modeling_qwen4.py#L149-L428">the selection and attention code</a> for the valid-token indexing, normalization order and output gate.</p>
