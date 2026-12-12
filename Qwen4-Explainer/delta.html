@@ -33,6 +33,18 @@
 </figure>
 <p>The 8,192 channels equal (16 + 16 + 32) × 128. A <strong>depthwise causal convolution</strong> applies a separate learned filter to each channel. At position <i>t</i> it weights the current sample and three preceding samples, zero-padding missing history. Then SiLU(<i>u</i>) = <i>u</i> σ(<i>u</i>) introduces a smooth nonlinearity. This gives a key access to local word order even before recurrence. No rotary transform is needed on this path.</p>
 <p>Queries and keys get L2 normalization, so their directions dominate matching. The implementation also divides the normalized query by √128. Values retain magnitude. In the following equations all vectors are columns and <i>q</i> includes that scale.</p>
+<div class="grid2">
+<div class="card">
+<span class="badge novel">Qwen4 Architecture</span>
+<h4>Why grouped value heads (16 Q/K → 32 V)?</h4>
+<p>Each of the 16 query/key pairs drives <strong>two</strong> value heads. That doubles recurrent state capacity per layer from 16 × 128² to <strong>32 × 128 × 128 = 524,288</strong> floats without doubling the Q/K projection weights or Q/K 4-tap convolution channels. Crucially, all 32 value heads keep <em>independent</em> scalar decay α and write β gates, so two value heads sharing one key subspace can learn distinct timescales (for example, a fast-decaying local scratchpad alongside a slow-decaying topic summary).</p>
+</div>
+<div class="card">
+<span class="badge novel">Qwen4 vs. Qwen3.5</span>
+<h4>Bounded sigmoid output gating</h4>
+<p>In <code>config.json</code>, Qwen4 sets <code>output_gate_type: "sigmoid"</code> and computes <code>RMSNorm(y) ⊙ σ(z)</code>, replacing the unbounded SiLU output gate (<code>u · σ(u)</code>) used in earlier Qwen3.5 linear-attention blocks. Bounding the gate strictly to <code>(0, 1)</code> prevents large gate pre-activations from re-amplifying normalized recurrent readouts, keeps residual magnitudes well-behaved across 30 recurrent layers, and aligns with the bounded sigmoid output gate in QSA.</p>
+</div>
+</div>
 
 <h2 id="delta-rule">A write is a prediction error</h2>
 <p>Let <i>S</i> be one head’s previous 128 × 128 state, initially zero. The row index addresses a key coordinate and the column index a value coordinate. The mapping <i>S</i>ᵀ<i>k</i> predicts a value from a key. Four operations advance the computation by one token.</p>
@@ -41,6 +53,26 @@
 <p>Three projections of <i>x</i> bypass the convolution. Per value head, two scalars <i>a</i> and <i>b</i> set the retention and learning rate. With learned head constants A<sub>log</sub> and d, the parameterization is</p>
 <div class="equation">α = exp(−exp(A<sub>log</sub>) · softplus(a + d))<br>β = σ(b) &nbsp; &nbsp; softplus(u) = ln(1 + exp(u))</div>
 <p>A larger positive <i>a</i> accelerates forgetting. A larger <i>b</i> writes more of the error. The third projection gives a 128-vector <i>z</i> per value head. After the read, Qwen4 multiplies RMSNorm(<i>y</i>) elementwise by σ(<i>z</i>). Closing this gate can hide a feature from the residual streams while preserving it for a later read. The 32 results concatenate to width 4,096, then a learned linear map returns to width 2,048.</p>
+<p>Expanding the three state-update lines above collapses them into a single affine recurrence in the previous state <i>S</i> ∈ ℝ<sup>128 × 128</sup>:</p>
+<div class="equation">S<sub>t</sub> = α<sub>t</sub> (I − β<sub>t</sub> k<sub>t</sub> k<sub>t</sub>ᵀ) S<sub>t−1</sub> + β<sub>t</sub> k<sub>t</sub> v<sub>t</sub>ᵀ</div>
+<p class="math-note">Using key-rows × value-columns (<i>S</i> ∈ ℝ<sup>d<sub>k</sub> × d<sub>v</sub></sup>) throughout this chapter. Papers that store <i>S</i> transposed (ℝ<sup>d<sub>v</sub> × d<sub>k</sub></sup>) write the algebraically identical right-multiplication <i>S</i><sub>t</sub> = α<sub>t</sub><i>S</i><sub>t−1</sub>(I − β<sub>t</sub><i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ) + β<sub>t</sub><i>v</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ.</p>
+<table>
+<thead><tr><th>Generation / family</th><th>State recurrence (<i>S</i> ∈ ℝ<sup>d<sub>k</sub> × d<sub>v</sub></sup>)</th><th>Forgetting &amp; editing behavior</th></tr></thead>
+<tbody>
+<tr><td><strong>Classic Linear Attention</strong><br><span class="muted">Katharopoulos et al., 2020</span></td><td><code>S<sub>t</sub> = S<sub>t−1</sub> + k<sub>t</sub>v<sub>t</sub>ᵀ</code></td><td>Pure additive accumulation. Unbounded norm growth, no forgetting, and severe interference as context grows.</td></tr>
+<tr><td><strong>Gated Decay Mixers</strong><br><span class="muted">RetNet, GLA, Mamba-2</span></td><td><code>S<sub>t</sub> = α<sub>t</sub> S<sub>t−1</sub> + k<sub>t</sub>v<sub>t</sub>ᵀ</code></td><td>Global exponential decay flushes stale context, but cannot surgically overwrite one key without shrinking every other stored association.</td></tr>
+<tr><td><strong>DeltaNet</strong><br><span class="muted">Schlag et al., 2021; Yang et al., 2024</span></td><td><code>S<sub>t</sub> = (I − β<sub>t</sub>k<sub>t</sub>k<sub>t</sub>ᵀ)S<sub>t−1</sub> + β<sub>t</sub>k<sub>t</sub>v<sub>t</sub>ᵀ</code></td><td>Surgical rank-1 overwrite along <i>k</i><sub>t</sub> preserves orthogonal keys, yet clears stale global context only slowly during abrupt topic shifts.</td></tr>
+<tr><td><strong>Gated DeltaNet (Qwen4)</strong><br><span class="muted">Yang et al., 2025 · 30 of 40 layers</span></td><td><code>S<sub>t</sub> = α<sub>t</sub>(I − β<sub>t</sub>k<sub>t</sub>k<sub>t</sub>ᵀ)S<sub>t−1</sub> + β<sub>t</sub>k<sub>t</sub>v<sub>t</sub>ᵀ</code></td><td>Unifies global multiplicative decay α<sub>t</sub> (rapid memory reset) with surgical rank-1 key-value editing β<sub>t</sub> (precise in-place updates).</td></tr>
+</tbody>
+</table>
+<h3 id="delta-stability">Spectral stability &amp; capacity ceiling</h3>
+<p>Why does running this recurrence for 1,048,576 consecutive tokens neither explode nor produce NaNs? Inspect the state-transition operator <i>M</i><sub>t</sub> = α<sub>t</sub>(<i>I</i> − β<sub>t</sub><i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ) ∈ ℝ<sup>128 × 128</sup>. Because Qwen4 applies L2 normalization to every key, ‖<i>k</i><sub>t</sub>‖<sub>2</sub> = 1, making <i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ an orthogonal rank-1 projector. Therefore <i>M</i><sub>t</sub> is real symmetric with exactly two distinct eigenvalues:</p>
+<div class="equation">M<sub>t</sub> u = α<sub>t</sub> u &nbsp; (for any u ⊥ k<sub>t</sub>, multiplicity d<sub>k</sub> − 1 = 127)<br>M<sub>t</sub> k<sub>t</sub> = α<sub>t</sub>(1 − β<sub>t</sub>) k<sub>t</sub> &nbsp; (along k<sub>t</sub>, multiplicity 1)</div>
+<p>Since α<sub>t</sub> = exp(−exp(A<sub>log</sub>) · softplus(<i>a</i><sub>t</sub> + <i>d</i>)) ∈ (0, 1) and β<sub>t</sub> = σ(<i>b</i><sub>t</sub>) ∈ (0, 1), every eigenvalue of <i>M</i><sub>t</sub> lies strictly inside (0, 1), and its spectral norm is ‖<i>M</i><sub>t</sub>‖<sub>2</sub> = α<sub>t</sub> &lt; 1. Any product of these transition matrices over arbitrarily many steps is strictly contractive, guaranteeing bounded states across a million tokens. In the broader state-space literature, expanding the write gate to β<sub>t</sub> ∈ (0, 2) allows negative eigenvalues α<sub>t</sub>(1 − β<sub>t</sub>) &lt; 0 — reaching a full Householder reflection at β<sub>t</sub> = 2 — which helps synthetic state-tracking tasks such as parity or group permutations that require sign flips. Qwen4’s checkpoint keeps β<sub>t</sub> = σ(<i>b</i><sub>t</sub>) ∈ (0, 1) for smooth convex interpolation between decayed memory and the incoming value.</p>
+<aside>
+<span class="badge">Fundamental Limit</span> <strong>The O(d<sub>k</sub>) associative capacity ceiling</strong>
+<p>Each head’s state <i>S</i> ∈ ℝ<sup>128 × 128</sup> is a linear operator mapping ℝ<sup>128</sup> → ℝ<sup>128</sup>. A linear map on a 128-dimensional key space can store at most 128 mutually orthogonal key-value associations without crosstalk. Once active facts exceed O(d<sub>k</sub>), keys are forced into non-orthogonal superposition (<i>k</i><sub>i</sub>ᵀ<i>k</i><sub>j</sub> ≠ 0), so updating key <i>j</i> perturbs retrieval at key <i>i</i> by β<sub>j</sub>(<i>k</i><sub>j</sub>ᵀ<i>k</i><sub>i</sub>)<i>e</i><sub>j</sub>. That compression ceiling — not an implementation quirk — is why Qwen4 interleaves one exact-token <a href="qsa.html#qsa-index">QSA layer</a> after every three Gated DeltaNet layers.</p>
+</aside>
 
 <h2 id="delta-lab">Experiment with an overwrite</h2>
 <p>Reduce the memory to two key coordinates and one scalar value. The first key stores 6, the second stores 4. Write 8 to the first key. Adjust retention and write strength independently. Endpoints represent limiting cases.</p>
@@ -77,7 +109,57 @@
 
 <h2 id="delta-cost">What stays in memory?</h2>
 <p>One sequence needs 32 × 128 × 128 = 524,288 state entries per recurrent layer. At four bytes each that is 2 MiB, or 60 MiB across all 30 such layers, plus short convolution buffers. Doubling the prompt length doubles the number of recurrent updates and leaves this state size unchanged. This calculation excludes model weights, temporary tensors and the ten sparse attention caches.</p>
-<p>During one-token decoding, directly applying the recurrence is natural. During prefill, each update is affine in the previous state, S′ = α(I − βkkᵀ)S + βkvᵀ. Affine maps compose associatively. Chunked kernels exploit this structure to batch work inside a chunk and carry a boundary state to the next one. The <a href="https://arxiv.org/abs/2412.06464">Gated Delta Networks paper</a> develops the efficient triangular matrix formulation.</p>
+<p>During one-token decoding, directly applying the recurrence is natural. During prefill and training, stepping token by token would starve GPU Tensor Cores. The <a href="https://arxiv.org/abs/2412.06464">Gated Delta Networks paper</a> resolves this bottleneck with a chunkwise parallel algorithm.</p>
+<h2 id="delta-chunk">Parallelizing training: the chunkwise WY representation</h2>
+<p>Evaluating <i>S</i><sub>t</sub> = α<sub>t</sub>(<i>I</i> − β<sub>t</sub><i>k</i><sub>t</sub><i>k</i><sub>t</sub>ᵀ)<i>S</i><sub>t−1</sub> + β<sub>t</sub><i>k</i><sub>t</sub><i>v</i><sub>t</sub>ᵀ one token at a time has serial depth <i>L</i> and relies on memory-bandwidth-bound matrix-vector products. To saturate Tensor Cores during training and long-prompt prefill, partition the sequence into chunks of <i>C</i> tokens (typically <i>C</i> = 64 in fused kernels).</p>
+<p>Inside one chunk starting from boundary state <i>S</i><sub>0</sub>, define the cumulative decay γ<sub>t</sub> = ∏<sub>m=1…t</sub> α<sub>m</sub> and pairwise decay Γ<sub>t,j</sub> = γ<sub>t</sub> / γ<sub>j</sub> for <i>j</i> ≤ <i>t</i>. Writing each step’s effective rank-1 write as <i>u</i><sub>t</sub>ᵀ = β<sub>t</sub>(<i>v</i><sub>t</sub>ᵀ − α<sub>t</sub><i>k</i><sub>t</sub>ᵀ<i>S</i><sub>t−1</sub>) turns the recurrence into <i>S</i><sub>t</sub> = α<sub>t</sub><i>S</i><sub>t−1</sub> + <i>k</i><sub>t</sub><i>u</i><sub>t</sub>ᵀ. Unrolling and substituting back produces a coupled triangular system across the <i>C</i> tokens. Borrowing the <strong>WY representation</strong> for products of Householder reflectors from numerical linear algebra, we invert one small <i>C</i> × <i>C</i> unit lower-triangular matrix per chunk in fast on-chip SRAM:</p>
+<div class="equation">T = (I + strict_lower(Γ ⊙ (diag(β) K Kᵀ)))⁻¹ diag(β)<br>W = T (diag(γ) K) &nbsp; &nbsp; U = T V &nbsp; &nbsp; U<sub>eff</sub> = U − W S<sub>0</sub></div>
+<p>Because <i>W</i> ∈ ℝ<sup>C × d<sub>k</sub></sup> and <i>U</i> ∈ ℝ<sup>C × d<sub>v</sub></sup> depend only on tokens inside the chunk, they compute in parallel across all <i>L</i>/<i>C</i> chunks. Once <i>U</i><sub>eff</sub> is formed from the incoming chunk state <i>S</i><sub>0</sub>, both the outgoing chunk boundary state <i>S</i><sub>C</sub> and all <i>C</i> token outputs <i>O</i> ∈ ℝ<sup>C × d<sub>v</sub></sup> become dense matrix multiplications:</p>
+<div class="equation">S<sub>C</sub> = γ<sub>C</sub> S<sub>0</sub> + (diag(γ<sub>C</sub> / γ) K)ᵀ U<sub>eff</sub><br>O = (diag(γ) Q) S<sub>0</sub> + lower(Γ ⊙ (Q Kᵀ)) U<sub>eff</sub></div>
+<p>Notice the clean split in the second line: <code>(diag(γ) Q) S<sub>0</sub></code> reads every token’s inter-chunk history in one GEMM, while <code>lower(Γ ⊙ (Q Kᵀ)) U<sub>eff</sub></code> computes all intra-chunk causal interactions in a second attention-like GEMM. Passing only chunk boundary states cuts serial depth and state HBM traffic by a factor of <i>C</i> (64× at <i>C</i> = 64), reducing boundary-state IO to O(<i>L</i>·<i>d</i>²/<i>C</i>) while executing O(<i>L</i>·<i>C</i>·<i>d</i> + <i>L</i>·<i>d</i>²) FLOPs at full Tensor Core throughput.</p>
+<figure>
+<svg viewBox="0 0 600 245" role="img" aria-label="Side by side comparison of recurrent decode mode using O(1) memory per step and chunkwise WY prefill and training mode using parallel Tensor Core GEMMs" fill="#172d33" text-anchor="middle">
+<defs><marker id="delta-wy-arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+<rect x="8" y="8" width="282" height="229" rx="10" fill="#f8fbfa" stroke="#cededb"/>
+<rect x="18" y="18" width="262" height="30" rx="6" fill="#d6f3ea"/>
+<text x="149" y="38" font-size="13.5" font-weight="bold">Decode: Recurrent Step</text>
+<text x="149" y="65" font-size="12" fill="#506769">1 token at a time · O(1) memory</text>
+<rect x="22" y="96" width="54" height="34" rx="6" fill="#172d33"/>
+<text x="49" y="117" font-size="13" font-weight="bold" fill="white">S<tspan dy="3" font-size="10">t−1</tspan></text>
+<rect x="106" y="84" width="88" height="58" rx="7" fill="#fff1de" stroke="#e77250"/>
+<text x="150" y="106" font-size="12.5" font-weight="bold">Rank-1 step</text>
+<text x="150" y="126" font-size="11.5" fill="#506769">α, β, k, v</text>
+<rect x="222" y="96" width="54" height="34" rx="6" fill="#172d33"/>
+<text x="249" y="117" font-size="13" font-weight="bold" fill="white">S<tspan dy="3" font-size="10">t</tspan></text>
+<rect x="92" y="164" width="116" height="26" rx="6" fill="#d6f3ea"/>
+<text x="150" y="181" font-size="12.5" font-weight="bold">y<tspan dy="3" font-size="9.5">t</tspan><tspan dy="-3"> = S</tspan><tspan dy="3" font-size="9.5">t</tspan><tspan dy="-3">ᵀ q</tspan><tspan dy="3" font-size="9.5">t</tspan></text>
+<g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#delta-wy-arr)">
+<path d="M76 113H103"/><path d="M194 113H219"/><path d="M150 142V161"/>
+</g>
+<text x="149" y="209" font-size="12" font-weight="bold" fill="#087c73">Mat-vec ops · 60 MiB fixed</text>
+<text x="149" y="229" font-size="11.5" fill="#506769">Serial depth L · HBM-bound</text>
+
+<rect x="306" y="8" width="286" height="229" rx="10" fill="#f8fbfa" stroke="#cededb"/>
+<rect x="316" y="18" width="266" height="30" rx="6" fill="#fff1de"/>
+<text x="449" y="38" font-size="13.5" font-weight="bold">Prefill / Train: Chunkwise WY</text>
+<text x="449" y="65" font-size="12" fill="#506769">C = 64 tokens/chunk · Tensor Cores</text>
+<rect x="320" y="76" width="122" height="48" rx="6" fill="#d6f3ea" stroke="#087c73"/>
+<text x="381" y="95" font-size="12" font-weight="bold">1. Solve C×C T</text>
+<text x="381" y="115" font-size="11.5" fill="#506769">Form W, U</text>
+<rect x="464" y="76" width="116" height="48" rx="6" fill="#172d33"/>
+<text x="522" y="95" font-size="12" font-weight="bold" fill="white">2. Pass S<tspan dy="3" font-size="9.5">chunk</tspan></text>
+<text x="522" y="115" font-size="11" fill="#9be0cc">L/C boundary hops</text>
+<rect x="320" y="144" width="260" height="48" rx="6" fill="#ffc7ac" stroke="#e77250"/>
+<text x="450" y="163" font-size="12.5" font-weight="bold">3. Dense GEMMs for C outputs</text>
+<text x="450" y="183" font-size="11.5" fill="#172d33">Q S₀ (history) + (Q Kᵀ) U<tspan dy="3" font-size="9">eff</tspan></text>
+<g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#delta-wy-arr)">
+<path d="M442 100H461"/><path d="M381 124V141"/><path d="M522 124V141"/>
+</g>
+<text x="449" y="209" font-size="12" font-weight="bold" fill="#087c73">FLOPs O(L·C·d + L·d²)</text>
+<text x="449" y="229" font-size="11.5" fill="#506769">State IO O(L·d²/C) · 64× less traffic</text>
+</svg>
+<figcaption>The exact same recurrence executes in two hardware-optimal forms: sequential O(1)-state updates during autoregressive decode (left), and WY block GEMMs during prefill and training (right).</figcaption>
+</figure>
 <p>To trace the actual gates and grouped heads, compare <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4/modeling_qwen4.py#L684-L923">the recurrent reference and layer implementation</a> with the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">checkpoint settings</a>. A fixed matrix cannot provide a separate address for every past position. The fourth layer of each group keeps those addresses available.</p>
 
 <footer><a href="ple.html"><small>← Previous</small>N-gram embeddings</a><a href="qsa.html"><small>Next →</small>Sparse attention</a></footer></main>

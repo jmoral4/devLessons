@@ -23,6 +23,21 @@
 <figcaption>Excerpt from the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/README-tokenizer.md">reference encoding trace</a>. Green cells are protocol markers. The preceding system turn and part of the request are omitted.</figcaption>
 </figure>
 <p>Why encode structured messages directly? In the reference example, the user types a space followed by <code>&lt;think&gt;</code>. Those bytes yield IDs <code>361, 26003, 29</code>. At the assistant boundary the encoder inserts a single control ID, <code>248068</code>. Flattening everything to a string first can lose that distinction. On the return path the parser recovers answer text, reasoning fields and tool calls from generated IDs. A separate application must execute a requested tool.</p>
+<div class="wide">
+<table>
+<thead><tr><th>Token ID</th><th>Control token</th><th>Role in the chat &amp; multimodal protocol</th></tr></thead>
+<tbody>
+<tr><td><code>248045</code></td><td><code>&lt;|im_start|&gt;</code></td><td>Opens a structured message turn, immediately followed by role text (<code>system</code>, <code>user</code>, <code>assistant</code>, <code>tool</code>) and a newline (<code>198</code>).</td></tr>
+<tr><td><code>248046</code></td><td><code>&lt;|im_end|&gt;</code></td><td>Closes a turn and acts as the stop/EOS delimiter separating conversational boundaries.</td></tr>
+<tr><td><code>248068</code></td><td><code>&lt;think&gt;</code></td><td>Opens the assistant’s internal chain-of-thought block; paired with a closing reasoning delimiter before the final answer.</td></tr>
+<tr><td><code>248053</code></td><td><code>&lt;|vision_start|&gt;</code></td><td>Marks the beginning of an embedded image or video span inside the interleaved sequence.</td></tr>
+<tr><td><code>248054</code></td><td><code>&lt;|vision_end|&gt;</code></td><td>Marks the end of an embedded visual span so text tokens resume cleanly.</td></tr>
+<tr><td><code>248056</code></td><td><code>&lt;|image_pad|&gt;</code></td><td>Placeholder ID repeated once per merged image vector (e.g. 196× for 448×448); replaced by vision features before Layer 1.</td></tr>
+<tr><td><code>248057</code></td><td><code>&lt;|video_pad|&gt;</code></td><td>Placeholder ID repeated once per merged video-slice vector; scattered from the vision tower while raw IDs stay intact for Layer 2 PLE.</td></tr>
+</tbody>
+</table>
+</div>
+<p><strong>Conditioning via <code>reasoning_effort</code> without changing weights.</strong> Qwen4 exposes four reasoning presets—<code>off</code>, <code>low</code>, <code>high</code>, and <code>xhigh</code>—implemented purely inside the chat template and assistant prefix. Setting <code>reasoning_effort=off</code> bypasses internal deliberation (for example, pre-closing the thinking span so the model emits answer tokens immediately), whereas <code>low</code>, <code>high</code>, and <code>xhigh</code> inject corresponding system-level effort cues and open the assistant turn with <code>248068</code> (<code>&lt;think&gt;</code>). Because an autoregressive model computes <code>P(y<sub>t</sub> | prefix, y<sub>&lt;t</sub>)</code>, changing those prefix tokens shifts the entire conditional trajectory over reasoning length and verification depth using the exact same checkpoint weights.</p>
 
 <h2 id="bpe">Reconstruct a real token</h2>
 <p>Qwen4 inherits Qwen3.5’s byte-pair encoding (BPE) vocabulary. A regular expression first splits ordinary text into pieces. Inside each piece, start with UTF-8 bytes. At each step, inspect adjacent pairs and join the eligible pair whose concatenation has the lowest learned rank. Stop when no join is available. Training established the ranks by learning common byte combinations. Encoding uses a fixed table, so repeating a phrase in your prompt cannot teach the tokenizer a new merge.</p>
@@ -63,6 +78,15 @@
 </script>
 <p>Remove the space and <code>Python</code> has ID 29292. A text editor can show nearly identical words while the model sees different rows. Conversely, a single Unicode character may span several tokens. To reconstruct text, concatenate the byte strings before decoding UTF-8.</p>
 
+<h3 id="bpe-theory">Why byte-level BPE &amp; regex pre-tokenization?</h3>
+<p>Every design choice in Qwen4’s tokenizer addresses a specific failure mode of naive word-level or character-level tokenization:</p>
+<ul>
+<li><strong>Zero out-of-vocabulary guarantee (256-byte base alphabet).</strong> Starting from the 256 raw UTF-8 byte values guarantees that <em>any</em> Unicode script, emoji, mathematical symbol, or arbitrary binary payload has a lossless encoding. No <code>&lt;unk&gt;</code> fallback token is ever needed, and UTF-8 bytes are decoded back cleanly only after concatenating token byte sequences.</li>
+<li><strong>Regex pre-tokenization guards numerical &amp; syntactic boundaries.</strong> Before BPE merges run, a regular expression partitions text into isolated chunks—separating words (with at most one leading space), single digits or bounded number runs, punctuation sequences, and newlines. Because merges never cross pre-token boundaries, digits cannot fuse arbitrarily with surrounding punctuation or into inconsistent multi-digit tokens (critical for multi-digit arithmetic and code indentation), and common words retain consistent prefix behavior.</li>
+<li><strong>Training vs. inference algorithms.</strong> During offline tokenizer training, the learner scans a massive corpus, counts all adjacent pair frequencies inside pre-tokens, merges the highest-frequency pair into the next rank, and repeats until <code>V<sub>base</sub> = 248,044</code> ordinary IDs are formed. At inference, the merge rank table is frozen: scanning all pairs on every merge takes <code>O(n²)</code> on a chunk of <code>n</code> bytes, whereas maintaining a min-heap (priority queue) over doubly-linked symbols performs rank-ordered merging in <code>O(n log n)</code> time.</li>
+<li><strong>The vocabulary-size tradeoff (<code>V = 248,320</code>).</strong> Expanding the vocabulary from older 32k–64k tables to 248,320 sharply improves compression (lower <em>fertility</em>, i.e., fewer tokens per word) across English, CJK scripts, multilingual text, and source code—directly shortening sequence length <code>L</code> and cutting both prefill attention pairs and autoregressive decode steps. The price is parameter and compute overhead at the two ends of the network: <code>2 × 248,320 × 2,048 = 1.017B</code> parameters across the untied input and output tables, plus a 248,320-way softmax projection on every generated token.</li>
+</ul>
+
 <h2 id="lookup">From an address to a vector</h2>
 <p>The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/tokenization_qwen4.py">tokenizer</a> allocates 248,044 ordinary IDs and 276 special or reserved slots. Treat the ID as a row address in a learned matrix E. The numerical distance between addresses carries no semantic meaning.</p>
 <div class="equation">E ∈ ℝ<sup>248320 × 2048</sup> &nbsp; · &nbsp; X[b,t,:] = E[ID[b,t],:]</div>
@@ -85,4 +109,87 @@
 </figure>
 <p>For batch size B and padded length L the output shape is [B, L, 2048]. The table alone holds 508,559,360 parameters. At two bytes per parameter that is exactly 970 MiB. The language model’s output projection has separate weights, so learning to recognize a token and learning to emit it can change independently.</p>
 <p>The same ID starts with the same embedding in “Python function” and “Python habitat” given identical leading spacing. With causal processing, the representation at that token cannot yet see either following word. It is the later rows that can combine both clues.</p>
+
+<h3 id="embedding-geometry">Embedding geometry, sparse gradients &amp; untied weights</h3>
+<p>Treating token ID <code>id ∈ {0, …, V − 1}</code> as a one-hot basis vector <code>e<sub>id</sub> ∈ {0, 1}<sup>V</sup></code> makes the lookup algebraically identical to matrix multiplication, while avoiding <code>V − 1</code> multiplications by zero:</p>
+<div class="equation">X[b,t,:] = e<sub>id</sub><sup>⊤</sup> E = E[id,:] &nbsp; · &nbsp; Gather: O(D) vs. Dense matmul: O(VD)</div>
+<p>That structural asymmetry carries directly into backpropagation. Under cross-entropy loss <code>ℒ = −log p<sub>y</sub></code> against target ID <code>y</code> with final hidden vector <code>h ∈ ℝ<sup>2048</sup></code> and output projection <code>U ∈ ℝ<sup>V×2048</sup></code>:</p>
+<div class="equation">∂ℒ / ∂E[j,:] = Σ<sub>(b,t): ID[b,t]=j</sub> g<sub>b,t</sub><sup>⊤</sup> &nbsp; (sparse) &nbsp; | &nbsp; ∂ℒ / ∂U[j,:] = (p<sub>j</sub> − 𝟙[j = y]) h<sup>⊤</sup> &nbsp; (dense ∀ j)</div>
+<p>Only the small subset of rows <code>j</code> appearing in a training batch receives a non-zero gradient in input table <code>E</code>. By contrast, <em>every</em> row of output matrix <code>U</code> receives a dense gradient at every step: the target row moves toward <code>h</code> while all 248,319 non-target rows are pushed slightly away. Qwen4 sets <code>tie_word_embeddings: false</code> because forcing <code>E = U</code> creates geometric tension: input embeddings benefit when semantically or morphologically related tokens cluster closely, whereas output unembeddings must separate frequent function words from rare tokens that continuously absorb negative softmax pressure. Keeping <code>E</code> and <code>U</code> untied costs an extra 508.6M parameters (970 MiB in BF16) but lets input recognition and output emission specialize independently.</p>
+
+<figure>
+<svg viewBox="0 0 600 185" role="img" aria-label="Full multimodal input pipeline forking a raw chat message into four synchronized tensors: token embeddings X, raw token IDs for Layer 2 PLE, padding mask and 3D M-RoPE coordinates for QSA, and vision features scattered into placeholder slots.">
+ <defs>
+  <marker id="tok-pipe-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#087c73"/></marker>
+  <marker id="tok-pipe-arr-coral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#e77250"/></marker>
+ </defs>
+ <g font-family="system-ui,Segoe UI,sans-serif" fill="#172d33">
+  <!-- Source node -->
+  <rect x="10" y="54" width="122" height="74" rx="8" fill="#172d33"/>
+  <g text-anchor="middle">
+   <text x="71" y="79" font-size="11.5" font-weight="700" fill="#ffffff">Raw Multimodal</text>
+   <text x="71" y="96" font-size="11.5" font-weight="700" fill="#ffffff">Chat Message</text>
+   <text x="71" y="114" font-size="10" fill="#9be0cc">(text + pixels)</text>
+  </g>
+  <!-- Fork spine -->
+  <path d="M132 91H152M152 24V156" fill="none" stroke="#087c73" stroke-width="1.6"/>
+  <path d="M152 24H175" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#tok-pipe-arr)"/>
+  <path d="M152 66H175" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#tok-pipe-arr-coral)"/>
+  <path d="M152 110H175" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#tok-pipe-arr)"/>
+  <path d="M152 156H175" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#tok-pipe-arr-coral)"/>
+  <!-- Branch (a): Token IDs -> Table E -> X -->
+  <rect x="178" y="8" width="166" height="32" rx="6" fill="#d6f3ea" stroke="#087c73" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="261" y="21" font-size="10.5" font-weight="700">(a) Token IDs ID[b,t]</text>
+   <text x="261" y="34" font-size="9.8" fill="#506769">Row gather from Table E</text>
+  </g>
+  <path d="M344 24H373" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#tok-pipe-arr)"/>
+  <rect x="376" y="8" width="200" height="32" rx="6" fill="#f8fbfa" stroke="#087c73" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="476" y="21" font-size="10.5" font-weight="700">X ∈ ℝ [B, L, 2,048]</text>
+   <text x="476" y="34" font-size="9.8" fill="#506769">→ Layer 1 (with visual rows)</text>
+  </g>
+  <!-- Branch (b): Side-branch Token IDs -> Layer 2 PLE -->
+  <rect x="178" y="50" width="166" height="32" rx="6" fill="#fff1de" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="261" y="63" font-size="10.5" font-weight="700">(b) Original Token IDs</text>
+   <text x="261" y="76" font-size="9.8" fill="#506769">Unmodified side-branch</text>
+  </g>
+  <path d="M344 66H373" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#tok-pipe-arr-coral)"/>
+  <rect x="376" y="50" width="200" height="32" rx="6" fill="#fff1de" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="476" y="63" font-size="10.5" font-weight="700">Layer 2 PLE N-gram Hasher</text>
+   <text x="476" y="76" font-size="9.8" fill="#506769">16 prime heads → 20.48B table</text>
+  </g>
+  <!-- Branch (c): Pad Mask + 3D M-RoPE -> QSA -->
+  <rect x="178" y="94" width="166" height="32" rx="6" fill="#d6f3ea" stroke="#087c73" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="261" y="107" font-size="10.5" font-weight="700">(c) Pad Mask + 3D Coords</text>
+   <text x="261" y="120" font-size="9.8" fill="#506769">M-RoPE (T, H, W) positions</text>
+  </g>
+  <path d="M344 110H373" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#tok-pipe-arr)"/>
+  <rect x="376" y="94" width="200" height="32" rx="6" fill="#f8fbfa" stroke="#087c73" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="476" y="107" font-size="10.5" font-weight="700">10 QSA Layers + Masks</text>
+   <text x="476" y="120" font-size="9.8" fill="#506769">3D M-RoPE on 64/256 head dims</text>
+  </g>
+  <!-- Branch (d): Pixel/video grids -> Vision Encoder -> scatter into X -->
+  <rect x="178" y="138" width="166" height="36" rx="6" fill="#ffc7ac" fill-opacity="0.45" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="261" y="153" font-size="10.5" font-weight="700">(d) Image / Video Grids</text>
+   <text x="261" y="167" font-size="9.8" fill="#506769">Conv3D + 27× ViT + Merger</text>
+  </g>
+  <path d="M344 156H373" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#tok-pipe-arr-coral)"/>
+  <rect x="376" y="138" width="200" height="36" rx="6" fill="#fff1de" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="476" y="153" font-size="10.5" font-weight="700">Scatter into Placeholder Slots</text>
+   <text x="476" y="167" font-size="9.8" fill="#506769">Replaces 248056 / 248057 in X</text>
+  </g>
+  <!-- Dashed scatter return arrow from (d) into (a) X -->
+  <path d="M576 156H588V24H579" fill="none" stroke="#e77250" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#tok-pipe-arr-coral)"/>
+ </g>
+</svg>
+<figcaption>A single multimodal prompt forks into four synchronized inputs. Visual features overwrite the placeholder rows inside <code>X</code> before Layer 1, while the original unmodified token IDs remain available for Layer 2’s <a href="ple.html#hash">PLE n-gram hash</a> and 3D coordinates drive <a href="qsa.html#qsa-position">M-RoPE</a> in all ten QSA layers.</figcaption>
+</figure>
+
 <aside><strong>Keep the side inputs.</strong> A padding mask distinguishes real positions from batch filler. Position coordinates drive rotary transformations later. The original token IDs also feed the <a href="ple.html">n-gram path</a>. For an image or video, the processor supplies a grid and pixel data so the model can replace designated rows before layer one.</aside>

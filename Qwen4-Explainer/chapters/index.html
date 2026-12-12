@@ -36,5 +36,135 @@ back.onclick=()=>show(n-1);next.onclick=()=>show(n+1);show(1)
 <p>A conventional Transformer can look back at every earlier position in every attention layer. For a million tokens, that means roughly half a trillion causal position pairs <em>per head per layer</em> during prompt processing. Qwen4 divides the work between two mechanisms.</p>
 <ul><li><strong>Compress the past.</strong> Gated DeltaNet (GDN) repeatedly revises a fixed-size matrix. It can carry the topic forward cheaply, but later updates can interfere with the name.</li><li><strong>Retrieve the evidence.</strong> Qwen Sparse Attention (QSA) scores groups of keys and reads individual tokens in the winning groups. It can recover the spelling if the right group survives selection.</li></ul>
 <p>Two other decisions happen on different axes. Four gated residual streams decide how information travels through <em>depth</em>. A mixture of experts (MoE) decides which parameters transform each <em>position</em>. Layer 2 also looks up short token sequences, giving common local patterns a direct route into the computation.</p>
+
+<h2 id="macro-architecture">End-to-end architecture at a glance</h2>
+<p>Every request—text-only or multimodal—converges into a single causal sequence of 2,048-dimensional vectors before replicating across four parallel residual streams. Ten identical quartets of three recurrent Gated DeltaNet layers plus one Qwen Sparse Attention layer transform that tensor, with a one-time hashed n-gram injection at Layer 2 and an optional single-layer Multi-Token Prediction (MTP) drafter branching off the final hidden state.</p>
+<figure>
+<svg viewBox="0 0 600 410" role="img" aria-label="End-to-end macro architecture of Qwen4-35B-A3B showing parallel text and vision encoders, multimodal fusion with 3D M-RoPE, 4-stream replication, the 40-layer hybrid GDN and QSA decoder with Layer 2 PLE side-injection, untied LM head, and optional MTP draft layer.">
+ <defs>
+  <marker id="idx-macro-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#087c73"/></marker>
+  <marker id="idx-macro-arr-coral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#e77250"/></marker>
+ </defs>
+ <g font-family="system-ui,Segoe UI,sans-serif" fill="#172d33">
+  <!-- Row 1: Parallel Text and Vision Streams -->
+  <rect x="12" y="6" width="268" height="54" rx="8" fill="#d6f3ea" stroke="#087c73" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="146" y="23" font-size="12.5" font-weight="700">Text Stream</text>
+   <text x="146" y="39" font-size="10.5">UTF-8 → BPE → E (248,320 × 2,048)</text>
+   <text x="146" y="54" font-size="10" fill="#506769">Token IDs + chat protocol markers</text>
+  </g>
+  <rect x="306" y="6" width="282" height="54" rx="8" fill="#fff1de" stroke="#e77250" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="447" y="23" font-size="12.5" font-weight="700">Vision Stream (0.45B)</text>
+   <text x="447" y="39" font-size="10.5">Conv3D (2×16×16) → 27× ViT (d=1152)</text>
+   <text x="447" y="54" font-size="10" fill="#506769">2×2 Spatial Merger: 4,608 → 2,048</text>
+  </g>
+  <!-- Arrows Row 1 -> Row 2 -->
+  <path d="M168 60V72" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#idx-macro-arr)"/>
+  <path d="M447 60V72" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#idx-macro-arr-coral)"/>
+  <!-- Side-branch original Token IDs -> Layer 2 PLE -->
+  <path d="M36 60V207H63" fill="none" stroke="#e77250" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#idx-macro-arr-coral)"/>
+  <rect x="14" y="102" width="44" height="28" rx="4" fill="#ffffff" stroke="#e77250" stroke-width="1"/>
+  <text x="36" y="114" font-size="9.5" font-weight="700" fill="#a8481d" text-anchor="middle">Raw</text>
+  <text x="36" y="125" font-size="9.5" font-weight="700" fill="#a8481d" text-anchor="middle">IDs</text>
+  <!-- Row 2: Multimodal Fusion + 3D M-RoPE -->
+  <rect x="66" y="74" width="522" height="38" rx="7" fill="#f8fbfa" stroke="#087c73" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="327" y="90" font-size="11.5" font-weight="700">Interleaved Sequence X [T, 2,048]  +  3D M-RoPE Coords (T, H, W)</text>
+   <text x="327" y="105" font-size="10" fill="#506769">Visual vectors replace placeholder slots; 3D coordinates feed all 10 QSA layers</text>
+  </g>
+  <path d="M327 112V122" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#idx-macro-arr)"/>
+  <!-- Row 3: Replication into 4 Residual Streams -->
+  <rect x="66" y="124" width="522" height="28" rx="7" fill="#d6f3ea" stroke="#087c73" stroke-width="1.3"/>
+  <text x="327" y="142" font-size="11.5" font-weight="700" text-anchor="middle">Replicate into 4 Parallel Residual Streams:  H ∈ ℝ [T, 4, 2,048]</text>
+  <path d="M327 152V162" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#idx-macro-arr)"/>
+  <!-- Row 4: Decoder Stack Container -->
+  <rect x="12" y="164" width="576" height="174" rx="10" fill="#f8fbfa" stroke="#087c73" stroke-width="1.4" stroke-dasharray="5 3"/>
+  <text x="24" y="181" font-size="11" font-weight="700" fill="#087c73" font-family="Consolas,monospace">DECODER STACK · 40 LAYERS = 10 × QUARTET (3 × GDN + 1 × QSA)</text>
+  <!-- Layer 2 PLE Side-Injection -->
+  <rect x="66" y="189" width="510" height="36" rx="6" fill="#fff1de" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="321" y="204" font-size="11" font-weight="700">Layer 2 Only · PLE N-gram Table (20.48B offloaded, 16 prime hash heads)</text>
+   <text x="321" y="219" font-size="10" fill="#506769">Context-gated value + dilated causal conv (k=4, d=3) → adds into all 4 streams</text>
+  </g>
+  <!-- Quartet Layers 1-3: GDN + MoE -->
+  <rect x="24" y="233" width="552" height="46" rx="6" fill="#d6f3ea" stroke="#087c73" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="300" y="251" font-size="11.5" font-weight="700">Quartet Layers 1–3 (30 layers):  Gated DeltaNet  →  MoE</text>
+   <text x="300" y="269" font-size="10">Read → GDN (32×128×128 fixed state) → Write → Read → MoE (8/256 + 1 shared) → Write</text>
+  </g>
+  <path d="M300 279V285" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#idx-macro-arr)"/>
+  <!-- Quartet Layer 4: QSA + MoE -->
+  <rect x="24" y="287" width="552" height="46" rx="6" fill="#ffc7ac" fill-opacity="0.45" stroke="#e77250" stroke-width="1.2"/>
+  <g text-anchor="middle">
+   <text x="300" y="305" font-size="11.5" font-weight="700">Quartet Layer 4 (10 layers):  Qwen Sparse Attention  →  MoE</text>
+   <text x="300" y="323" font-size="10">Read → QSA (4-tok Indexer top-512 → 16Q/2KV GQA + M-RoPE + gate) → Write → MoE</text>
+  </g>
+  <!-- Arrows out of Decoder -->
+  <path d="M189 338V352" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#idx-macro-arr)"/>
+  <path d="M484 338V352" fill="none" stroke="#e77250" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#idx-macro-arr-coral)"/>
+  <!-- Row 5: Output Head + Optional MTP -->
+  <rect x="12" y="354" width="354" height="50" rx="8" fill="#172d33"/>
+  <g text-anchor="middle">
+   <text x="189" y="374" font-size="11.5" font-weight="700" fill="#ffffff">Final Gated Read (4×2,048 → 2,048) → Untied LM Head</text>
+   <text x="189" y="393" font-size="10.5" fill="#9be0cc">248,320 logits → Softmax → Next Token ID</text>
+  </g>
+  <rect x="380" y="354" width="208" height="50" rx="8" fill="#fff1de" stroke="#e77250" stroke-width="1.3" stroke-dasharray="4 2"/>
+  <g text-anchor="middle">
+   <text x="484" y="374" font-size="11" font-weight="700">Optional MTP Draft Layer</text>
+   <text x="484" y="393" font-size="10" fill="#506769">QSA + MoE speculative drafter</text>
+  </g>
+ </g>
+</svg>
+<figcaption>Complete logical data path of Qwen4-35B-A3B. Dashed coral arrows mark side-branches: raw integer token IDs bypass Layer 1 to drive Layer 2’s hashed n-gram lookup, and the optional Multi-Token Prediction (MTP) layer branches off the final streams for speculative decoding.</figcaption>
+</figure>
+
+<h2 id="vs-transformer">Standard Transformer vs. Qwen4-35B-A3B</h2>
+<p>A decoder-only Transformer repeats the same two blocks—causal self-attention and a dense feed-forward network—on a single residual stream. Qwen4-35B-A3B replaces or augments every axis of that template to decouple long-context memory, parametric capacity, and per-token compute.</p>
+<div class="wide">
+<table>
+<thead><tr><th>Architectural axis</th><th>Standard dense Transformer</th><th>Qwen4-35B-A3B</th></tr></thead>
+<tbody>
+<tr><td><strong>Residual stream</strong></td><td>Single stream <code>x ∈ ℝ<sup>d</sup></code>; additive update <code>x ← x + f(Norm(x))</code></td><td>Four parallel streams <code>H ∈ ℝ<sup>4×2048</sup></code> with low-rank (<code>r = 256</code>) <a href="streams.html#read-write">gated read/write</a> and grouped RMSNorm</td></tr>
+<tr><td><strong>Sequence mixing</strong></td><td>Identical causal MHA or GQA in every layer</td><td>3:1 hybrid quartet repeated 10×: 30 <a href="delta.html">Gated DeltaNet</a> recurrent layers + 10 <a href="qsa.html">Qwen Sparse Attention</a> layers</td></tr>
+<tr><td><strong>Context memory growth</strong></td><td>Linear <code>O(L · n<sub>layers</sub>)</code> KV cache across all layers</td><td>Fixed <code>32 × 128 × 128</code> state in 30 GDN layers; KV cache stored only on the 10 QSA layers</td></tr>
+<tr><td><strong>Positional encoding</strong></td><td>1D RoPE across full head width in every attention layer</td><td>3D <a href="vision.html#fusion">M-RoPE</a> <code>(T, H, W)</code> on 64 of 256 head dims in QSA; no explicit RoPE in GDN</td></tr>
+<tr><td><strong>Feed-forward / FFN</strong></td><td>Dense SwiGLU or GELU MLP activating 100% of FFN weights</td><td>Fine-grained <a href="experts.html">MoE</a>: top-8 of 256 routed + 1 shared SwiGLU expert (<code>d<sub>ff</sub> = 512</code>, ~3.5% active)</td></tr>
+<tr><td><strong>Static parametric memory</strong></td><td>None; local n-gram &amp; lexical facts compete for FFN capacity</td><td>Layer 2 <a href="ple.html">PLE N-gram table</a> (20.48B offloaded params, 16 prime hash heads + gated dilated conv)</td></tr>
+<tr><td><strong>KV cache precision</strong></td><td>BF16/FP16 or post-training quantized KV</td><td>QAT <a href="inference.html#memory">NVFP4</a> main KV cache + FP8 block-indexer keys on the 10 QSA layers</td></tr>
+<tr><td><strong>Decoding</strong></td><td>Strictly 1 token per forward pass</td><td>Native <a href="inference.html#mtp">Multi-Token Prediction (MTP)</a> auxiliary QSA + MoE draft layer for speculative verification</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="complexity">Asymptotic complexity &amp; parameter regimes</h2>
+<p>In a 1M-token prompt, asymptotic scaling determines which sublayers dominate runtime and VRAM. The table below summarizes per-layer, per-token asymptotic cost for a prefix of length <code>L</code> (with <code>D = 2,048</code>, QSA block size <code>b = 4</code>, and active block budget <code>K = 512</code>, i.e., <code>2,048</code> selected keys).</p>
+<div class="wide">
+<table>
+<thead><tr><th>Sublayer</th><th>Prefill FLOPs / token</th><th>Decode FLOPs / token</th><th>Persistent state / layer</th></tr></thead>
+<tbody>
+<tr><td><strong>Dense Softmax Attn</strong> (baseline)</td><td><code>O(L · D)</code></td><td><code>O(L · D)</code></td><td><code>O(L · n<sub>kv</sub> d<sub>h</sub>)</code> — grows with <code>L</code></td></tr>
+<tr><td><strong>Gated DeltaNet</strong> (30 layers)</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> chunk-parallel</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> constant</td><td><code>O(H<sub>v</sub> d<sub>k</sub> d<sub>v</sub>)</code> fixed (<code>32 × 128 × 128</code>)</td></tr>
+<tr><td><strong>QSA Indexer</strong> (10 layers)</td><td><code>O((L/4) · d<sub>idx</sub>)</code></td><td><code>O((L/4) · d<sub>idx</sub>)</code> (4Q×1K, FP8)</td><td><code>O((L/4) · d<sub>idx</sub>)</code> (1 key / 4 tokens)</td></tr>
+<tr><td><strong>QSA Main Attn</strong> (10 layers)</td><td><code>O(min(L, 2048) · D)</code></td><td><code>O(min(L, 2048) · D)</code> capped</td><td><code>O(L · 2 · 256)</code> (NVFP4 KV cache)</td></tr>
+<tr><td><strong>MoE FFN</strong> (40 layers, 8+1 / 257)</td><td><code>O(9 · D · 512)</code></td><td><code>O(9 · D · 512)</code> constant</td><td><code>O(1)</code> (stateless)</td></tr>
+<tr><td><strong>PLE Lookup</strong> (Layer 2 only)</td><td><code>O(D)</code> hash + conv/gate</td><td><code>O(D)</code> + 4 KiB gather</td><td><code>O(9 · 4D)</code> (2 IDs + 9-step conv cache)</td></tr>
+</tbody>
+</table>
+</div>
+<p>Because Qwen4 separates stored memory from per-token arithmetic, three distinct parameter numbers appear across release notes and capacity budgets:</p>
+<div class="grid2">
+ <div class="card">
+  <span class="badge">Storage footprint</span>
+  <h3>~56.8B–58B total on disk</h3>
+  <p>The released <strong>35.04B</strong> main language model (32.34B experts + 1.02B untied embeddings + ~1.68B mixers, gates, routers, and norms) ships alongside the <strong>20.48B</strong> offloaded Layer 2 PLE n-gram table (often hosted in CPU RAM), the <strong>0.45B</strong> (446.6M) vision tower, and the optional MTP draft module (~0.8B–2B depending on whether the draft head is counted independently, as in the model card’s ~2B figure).</p>
+ </div>
+ <div class="card">
+  <span class="badge novel">Per-token compute</span>
+  <h3>2.81B / 3.32B / 3.83B active</h3>
+  <p>Excluding the vision encoder (idle during text decode), one decoded token activates <strong>~2.81B</strong> non-embedding decoder parameters (1.13B active experts across 40 layers + ~1.68B mixers, residual gates, routers, and norms). Including the dense untied LM head (<code>+0.51B</code>) gives <strong>~3.32B</strong>. Also counting the input embedding matrix (<code>+0.51B</code>, though only one row of 2,048 weights is gathered) yields <strong>~3.83B</strong>—matching the Hugging Face overview’s ~3.8B quote. See the <a href="reference.html#parameters">parameter accounting ledger</a> for component-level formulas.</p>
+ </div>
+</div>
+
 <h2 id="path">How to read this guide</h2><p>Start with <a href="tokens.html">the text path</a> and <a href="vision.html">the parallel vision path</a>. They meet at a sequence of 2,048-dimensional vectors. Chapters 3–7 open up the decoder. Chapters 8–9 connect its output to learning, sampling and serving. The <a href="reference.html">reference</a> collects tensor shapes, parameter accounting and sources.</p>
 <aside>The headline figures follow the <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">open checkpoint’s model card</a>. The main count excludes the roughly 20B n-gram table and 2B draft module. This guide covers the released 35B-A3B design as of December 11, 2026. Dimensions for hosted variants such as Max may differ.</aside></article>

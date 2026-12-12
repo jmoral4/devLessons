@@ -1,6 +1,11 @@
 <p class="lead">In “New York City” and “Mexico City,” the last word is identical. Its neighbors give it a different meaning. Qwen4 can retrieve learned features for short token sequences directly, before asking deeper layers to reconstruct those patterns.</p>
 <h2 id="lookup">A second use for the token IDs</h2>
 <p>Per-layer n-gram embedding (PLE) uses the original integer IDs alongside the evolving residual vectors. Despite its name, <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json">this checkpoint</a> sets <code>ple_layer_ids</code> to <code>[2]</code>. The second layer alone adds this branch, before its Gated DeltaNet sublayer. A bigram uses the previous and current IDs. A trigram reaches back one position further. Word boundaries need not match token boundaries.</p>
+
+<h3 id="ple-motivation">Decoupling static memory from neural compute</h3>
+<p><span class="badge">Foundation</span><span class="badge novel">Qwen4 novelty</span> Standard dense Transformers spend substantial early-layer attention and MLP capacity memorizing static, position-local lexical patterns: multi-token entity names (“New York City”, “Mexico City”), fixed phrases, and boilerplate syntax (<code>import numpy as np</code>). Reconstructing those patterns through matrix multiplications burns neural FLOPs on what is functionally a dictionary lookup.</p>
+<p>PLE follows the conditional-memory insight formalized in the <a href="https://arxiv.org/abs/2601.07372">Engram architecture</a>: offload static n-gram memorization into an <strong>O(1)</strong> deterministic hash table so that <a href="delta.html">Gated DeltaNet</a>, <a href="qsa.html">QSA</a>, and the <a href="experts.html">MoE experts</a> can devote their active parameters to compositional reasoning, contextual disambiguation, and long-range retrieval. Placing PLE at layer 2 lets layer 1 build an initial contextual state first, so the layer-2 gate can decide how much of the retrieved lexical memory actually fits the surrounding context.</p>
+
 <figure>
 <svg viewBox="0 0 600 260" role="img" aria-label="Three IDs feed bigram and trigram hashes. Each yields eight 128-wide vectors and all sixteen concatenate to width 2048.">
 <g fill="#fff1de" stroke="#e77250"><rect x="85" y="9" width="120" height="40" rx="6"/><rect x="240" y="9" width="120" height="40" rx="6"/><rect x="395" y="9" width="120" height="40" rx="6"/></g>
@@ -36,10 +41,73 @@
 })();
 </script>
 <p>The demo uses the <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/configuration_qwen4_moe.py#L150">reference default seed of 1234</a> and 64-bit integer arithmetic. SplitMix64 supplies position multipliers for PLE index zero. Each of 16 heads gets a successive prime starting at 10,000,019. Padding their combined row count to a multiple of 512 yields <strong>160,003,584 × 128 = 20,480,458,752 parameters</strong>. At two bytes each, the table occupies about 38.15 GiB. A position reads only 16 × 128 × 2 = 4,096 bytes of row data, excluding transfer overhead.</p>
+
+<h3 id="ple-collision">Multi-head prime hashing &amp; collision math</h3>
+<p>Two number-theoretic choices make this lookup table both order-sensitive and practically collision-proof:</p>
+<ul>
+  <li><strong>Bijective odd multipliers &amp; order sensitivity:</strong> Every odd 64-bit integer <em>m</em> is coprime to 2<sup>64</sup>, so <code>x ↦ (x · m) mod 2<sup>64</sup></code> is an exact bijection on 64-bit words—preserving all bits of each token ID before XOR mixing. Giving positions <em>t</em>, <em>t − 1</em>, and <em>t − 2</em> distinct odd SplitMix64 constants <code>m₀, m₁, m₂</code> breaks symmetry so <code>(a, b) ≠ (b, a)</code>: swapping two words produces a completely different address tuple.</li>
+  <li><strong>Chinese Remainder Theorem across 8 primes:</strong> Each head <em>j</em> reduces <code>h<sub>n</sub></code> modulo a distinct prime <code>p<sub>j</sub> ≥ 10,000,019</code>, giving a single-head collision rate of roughly <code>1 / p<sub>j</sub> ≈ 10<sup>−7</sup></code>. Because all eight primes of an order are pairwise coprime, the Chinese Remainder Theorem guarantees that two distinct 64-bit hashes <code>h<sub>n</sub> ≠ h′<sub>n</sub></code> can collide simultaneously in all 8 heads only if their difference is divisible by <code>∏<sub>j=1</sub><sup>8</sup> p<sub>j</sub> &gt; 10<sup>56</sup></code>—far larger than the <code>2<sup>64</sup> ≈ 1.84 × 10<sup>19</sup></code> range of <code>h<sub>n</sub></code> itself! A simultaneous 8-head modular collision is therefore impossible once <code>h<sub>n</sub> ≠ h′<sub>n</sub></code> (leaving only a 64-bit XOR pre-collision at probability <code>2<sup>−64</sup> ≈ 5.4 × 10<sup>−20</sup></code>).</li>
+  <li><strong>Graceful partial collisions:</strong> Even when two rare phrases happen to collide in one head, that head contributes only <code>128 / 2,048 = 6.25%</code> of the concatenated vector <code>e<sub>ple</sub></code>. The other 15 heads remain uncorrupted, and downstream context gating can suppress spurious features.</li>
+</ul>
+
 <h2 id="ple-inject">Let context decide what to keep</h2>
 <p>The lookup is deterministic, but the four streams need not accept it equally. Project the concatenated embedding into four 2,048-wide keys and one shared value <em>v</em>. Each stream acts as a query. With separately learned RMSNorms on queries and keys, compute</p>
 <div class="equation">sᵢ = N(Hᵢ) · N(kᵢ) / √2048<br>uᵢ = σ(sign(sᵢ) √max(|sᵢ|, 10⁻⁶)) v</div>
 <p>The signed square root compresses large magnitudes before the sigmoid. Scores −4, 0 and 4 yield approximately 12%, 50% and 88% of the same value. The dot product supplies a scalar for each stream. No competition across positions is needed.</p>
+<p>Why insert <code>sign(s<sub>i</sub>) √max(|s<sub>i</sub>|, 10<sup>−6</sup>)</code> ahead of <code>σ(·)</code>? Even after RMS normalization and <code>1 / √2048</code> scaling, strongly aligned or opposed stream–key pairs can produce large magnitudes (e.g., <code>|s<sub>i</sub>| ≈ 9</code>). Feeding raw <code>s<sub>i</sub></code> straight into <code>σ(·)</code> pushes the gate into flat saturation tails where <code>σ′(±9) ≈ 1.2 × 10<sup>−4</sup></code>, starving gradients. The signed square root sublinearly compresses extreme scores (<code>±9 → ±3</code>) while maintaining steep, responsive gating near zero, and the <code>10<sup>−6</sup></code> floor keeps the derivative finite at <code>s<sub>i</sub> = 0</code>.</p>
+
+<figure>
+<svg viewBox="0 0 600 302" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="End-to-end PLE gating and convolution pipeline: e_ple projects to four stream keys and one shared value; normalized stream queries dot-product with normalized keys through signed square-root sigmoid gates to scale v into u, which combines with a dilated depthwise causal convolution and the identity stream bypass H.">
+  <defs>
+    <marker id="ple-g-arr" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker>
+    <marker id="ple-g-arrc" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#e77250"/></marker>
+  </defs>
+  <g fill="none" stroke="#087c73" stroke-width="1.8" marker-end="url(#ple-g-arr)">
+    <path d="M88 58H104"/>
+    <path d="M196 58H212"/>
+    <path d="M48 34V20H546V190"/>
+    <path d="M516 263H546V222"/>
+    <path d="M560 206H572"/>
+  </g>
+  <g fill="none" stroke="#e77250" stroke-width="1.8" marker-end="url(#ple-g-arrc)">
+    <path d="M88 162H97V124H104"/>
+    <path d="M97 162V206H104"/>
+    <path d="M196 124H212"/>
+    <path d="M196 206H212"/>
+    <path d="M289 136V180"/>
+    <path d="M364 206H530"/>
+    <path d="M377 206V263H388"/>
+  </g>
+  <rect x="8" y="34" width="80" height="48" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="8" y="138" width="80" height="48" rx="7" fill="#fff1de" stroke="#e77250"/>
+  <rect x="106" y="34" width="90" height="48" rx="7" fill="#f8fbfa" stroke="#087c73"/>
+  <rect x="106" y="100" width="90" height="48" rx="7" fill="#fff1de" stroke="#e77250"/>
+  <rect x="106" y="182" width="90" height="48" rx="7" fill="#fff1de" stroke="#e77250"/>
+  <rect x="214" y="42" width="150" height="94" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="214" y="182" width="150" height="48" rx="7" fill="#ffc7ac" stroke="#e77250"/>
+  <rect x="390" y="236" width="126" height="54" rx="7" fill="#9be0cc" stroke="#087c73"/>
+  <circle cx="546" cy="206" r="14" fill="#fff1de" stroke="#e77250" stroke-width="1.8"/>
+  <g text-anchor="middle" fill="#172d33" font-size="11.5">
+    <text x="297" y="14" fill="#087c73" font-weight="600">Identity bypass: H (4×2048)</text>
+    <text x="48" y="54" font-weight="bold">H</text><text x="48" y="72" fill="#506769">4×2048</text>
+    <text x="48" y="158" font-weight="bold">e_ple</text><text x="48" y="176" fill="#506769">2048</text>
+    <text x="151" y="54" font-weight="bold">N(Hᵢ)</text><text x="151" y="72" fill="#506769">per-stream</text>
+    <text x="151" y="120" font-weight="bold">W_k · N(kᵢ)</text><text x="151" y="138" fill="#506769">4×2048</text>
+    <text x="151" y="202" font-weight="bold">W_v → v</text><text x="151" y="220" fill="#506769">shared 2048</text>
+    <text x="289" y="66" font-weight="bold">sᵢ = N(Hᵢ)·N(kᵢ)/√d</text>
+    <text x="289" y="89">gᵢ = σ(sign(sᵢ)√|sᵢ|)</text>
+    <text x="289" y="112" fill="#087c73" font-weight="600">4 scalars g₁..g₄</text>
+    <text x="318" y="162" fill="#e77250" font-weight="600">g₁..g₄</text>
+    <text x="289" y="202" font-weight="bold">uᵢ = gᵢ · v</text><text x="289" y="220" fill="#172d33">u (4×2048)</text>
+    <text x="453" y="197" fill="#e77250" font-weight="600">+ u (direct)</text>
+    <text x="453" y="257" font-weight="bold">N(u) → Conv1D</text><text x="453" y="277" fill="#172d33">k=4, d=3 · SiLU</text>
+    <text x="546" y="211" font-size="16" font-weight="bold">+</text>
+    <text x="582" y="211" font-size="13" font-weight="bold">H′</text>
+  </g>
+</svg>
+<figcaption>Complete PLE injection block at layer 2. Only the dense projection, normalization, and convolution weights (~21.03M parameters) run on GPU for every token; the 20.48B-parameter embedding table supplies the 2,048-d lookup vector <code>e<sub>ple</sub></code>.</figcaption>
+</figure>
+
 <figure>
 <svg viewBox="0 0 600 146" role="img" aria-label="A depthwise causal convolution reads positions nine, six and three tokens back and the current token.">
 <g fill="none" stroke="#087c73" stroke-width="2"><path d="M57 69V88H543V69M219 69V88M381 69V88M300 88V105l-5-7m5 7 5-7"/></g>
@@ -50,5 +118,89 @@
 </figure>
 <p>Normalize <em>u</em> per stream and run the convolution independently on all 8,192 channels. Add its activated output and the direct gated value to the old streams. The direct path preserves the current lexical signal even if the convolution contributes zero.</p>
 <div class="equation">H ← H + u + SiLU(depthwise_conv(N(u)))</div>
+<p>Notice the extreme separation between <em>memory parameters</em> and <em>compute parameters</em> inside PLE: the dense GPU projections—<code>W<sub>k</sub></code> (2,048 × 8,192 = 16.78M), <code>W<sub>v</sub></code> (2,048 × 2,048 = 4.19M), three 8,192-channel RMSNorms (24.6K), and the 4-tap depthwise Conv1D (32.8K)—total just <strong>21,028,864 (21.03M) active parameters</strong>, or roughly 0.1% of the <strong>20.48B</strong> lookup table weights.</p>
 <p>During decoding, keep two original IDs for the next hash and nine past normalized inputs for the convolution. The hash substitutes the end-of-sequence ID for missing history at sequence boundaries, including packed sequence starts. Multimodal inputs retain the placeholder IDs for hashing even as the residual path receives visual features.</p>
+
+<h2 id="ple-offload">Systems architecture: async RAM offloading &amp; prefetching</h2>
+<p><span class="badge novel">Systems</span> At 38.15 GiB in BF16 (20.48B parameters), the PLE table adds more than half as many weights again on top of the entire 35.04B main language model (<a href="reference.html#parameters">about 65.3 GiB in BF16</a>). Yet unlike MoE experts—whose routing IDs depend on hidden states computed deep inside the network—PLE row indices depend <strong>exclusively on the input token IDs</strong> already known on the host CPU at <code>t = 0</code>.</p>
+<p>Because Qwen4 injects PLE at <strong>layer 2</strong>, an inference engine can keep the entire 38.15 GiB table in inexpensive host DDR5 RAM instead of scarce GPU HBM. The instant token IDs arrive, CPU threads compute the 16 prime hashes, gather the <code>16 × 128 × 2 B = 4 KiB/token</code> slice from DDR5, and issue an asynchronous non-blocking PCIe DMA copy (<code>cudaMemcpyAsync</code> on a dedicated copy stream) concurrently while the GPU executes the Token Embedding and Layer 1 (Gated DeltaNet + MoE). The rows land in HBM before Layer 2 starts, hiding the transfer behind Layer 1 compute.</p>
+
+<figure>
+<svg viewBox="0 0 600 212" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Asynchronous prefetch timeline: while the GPU executes Token Embedding and Layer 1, the host CPU hashes token IDs, gathers 4 KiB per token from DDR5 RAM, and streams the rows over PCIe DMA so they arrive before Layer 2 PLE injection.">
+  <defs>
+    <marker id="ple-off-arr" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker>
+    <marker id="ple-off-arrc" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#e77250"/></marker>
+  </defs>
+  <line x1="104" y1="28" x2="586" y2="28" stroke="#087c73" stroke-width="1.6" marker-end="url(#ple-off-arr)"/>
+  <g font-size="11.5" fill="#506769">
+    <text x="104" y="19" text-anchor="start">t = 0 (token IDs known)</text>
+    <text x="586" y="19" text-anchor="end">Time →</text>
+  </g>
+  <g font-size="12.5" font-weight="bold" fill="#172d33">
+    <text x="12" y="62">Host CPU</text>
+    <text x="12" y="110">PCIe DMA</text>
+    <text x="12" y="158">GPU HBM</text>
+  </g>
+  <rect x="104" y="40" width="148" height="36" rx="6" fill="#fff1de" stroke="#e77250"/>
+  <rect x="274" y="88" width="150" height="36" rx="6" fill="#ffc7ac" stroke="#e77250"/>
+  <rect x="104" y="136" width="100" height="36" rx="6" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="210" y="136" width="214" height="36" rx="6" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="430" y="136" width="84" height="36" rx="6" fill="#172d33"/>
+  <rect x="520" y="136" width="70" height="36" rx="6" fill="#d6f3ea" stroke="#087c73"/>
+  <g fill="none" stroke="#e77250" stroke-width="1.8" marker-end="url(#ple-off-arrc)">
+    <path d="M252 58H263V106H272"/>
+    <path d="M424 106H472V134"/>
+  </g>
+  <path d="M104 179V185H424V179" fill="none" stroke="#087c73" stroke-width="1.6"/>
+  <g text-anchor="middle" font-size="12" fill="#172d33">
+    <text x="178" y="62" font-weight="600">Hash + DDR5 gather</text>
+    <text x="349" y="110" font-weight="600">Async H2D · 4 KiB/t</text>
+    <text x="154" y="158" font-weight="600">Embed</text>
+    <text x="317" y="158" font-weight="600">Layer 1 (GDN + MoE)</text>
+    <text x="472" y="158" fill="#ffffff" font-weight="bold">L2 PLE</text>
+    <text x="555" y="158" font-weight="600">L2..40</text>
+    <text x="264" y="201" fill="#087c73" font-weight="600">Prefetch hidden behind Embed + Layer 1 (zero GPU stall)</text>
+  </g>
+</svg>
+<figcaption>Overlapping CPU gather and PCIe DMA with GPU Layer 1 execution. Only 4 KiB per token crosses the PCIe bus.</figcaption>
+</figure>
+
+<div class="wide">
+<table>
+  <thead>
+    <tr>
+      <th>Memory tier (peak BW)</th>
+      <th>Batch 1 (4 KiB)</th>
+      <th>Batch 32 (128 KiB)</th>
+      <th>Batch 256 (1 MiB)</th>
+      <th>Practical bottleneck</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>GPU HBM</strong> (~3,350 GB/s)</td>
+      <td>~0.001 µs</td>
+      <td>~0.04 µs</td>
+      <td>~0.31 µs</td>
+      <td>Kernel launch (~2 µs); consumes 38.15 GiB of HBM capacity.</td>
+    </tr>
+    <tr>
+      <td><strong>CPU DDR5 → PCIe Gen5 ×16</strong> (64 GB/s)</td>
+      <td>~0.06 µs</td>
+      <td>~2.05 µs</td>
+      <td>~16.4 µs</td>
+      <td>DMA setup (~5–15 µs); easily hidden behind Layer 1 (&gt;100 µs).</td>
+    </tr>
+    <tr>
+      <td><strong>NVMe Gen5 SSD</strong> (~14 GB/s seq.)</td>
+      <td>~0.29 µs BW*</td>
+      <td>~9.4 µs BW*</td>
+      <td>~75 µs BW*</td>
+      <td>*Random IOPS-bound: 16 scattered 256 B reads/token (~50–100 µs flash latency).</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+<p class="math-note">Transfer times show raw wire time (bytes / peak unidirectional bandwidth). Even at batch size 256 (1 MiB total), PCIe Gen5 transfer takes ~16 µs—a tiny fraction of Layer 1 execution—making host DDR5 RAM the ideal home for the 38.15 GiB PLE table.</p>
+
 <aside>The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L679-L901">lookup and gating implementation</a> specifies the exact hash, padding and caches. For the broader question of allocating model capacity to memory, see the <a href="https://arxiv.org/abs/2601.07372">Engram paper</a>.</aside>

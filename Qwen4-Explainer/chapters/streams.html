@@ -4,6 +4,23 @@
 <p>Start with a conventional pre-normalized Transformer. Let <em>x</em> be the current state and <em>F</em> a learned operation. A residual connection adds the result back to the input, giving <code>x′ = x + F(norm(x))</code>. A layer can preserve a useful feature by contributing zero to that coordinate. During training, differentiation gives an identity term in the Jacobian, so there is a direct path for gradients even through many layers.</p>
 <p>In this decoder, each position carries four of those paths. Write them as rows of <strong>H ∈ ℝ<sup>4 × 2048</sup></strong>. In memory they are packed into 8,192 channels per position. Each sublayer has two decisions to make. Which features should it read from the four rows? How much of its result should it add back to each row?</p>
 
+<h3 id="superposition">Representation bottleneck &amp; gradient highway</h3>
+<p><span class="badge">Foundation</span><span class="badge novel">Qwen4 novelty</span> Unrolling a standard <em>L</em>-layer residual stack gives <code>H<sup>(L)</sup> = H<sup>(0)</sup> + Σ<sub>l=1</sub><sup>L</sup> F<sub>l</sub>(H<sup>(l−1)</sup>)</code>. Differentiating with respect to the initial state yields a product of shifted Jacobians:</p>
+<div class="equation">∂H<sup>(L)</sup> / ∂H<sup>(0)</sup> = ∏<sub>l=1</sub><sup>L</sup> (I + J<sub>l</sub>), &nbsp; where J<sub>l</sub> = ∂F<sub>l</sub> / ∂H<sup>(l−1)</sup></div>
+<p>Expanding that product always leaves the pure identity matrix <strong>I</strong> alongside all higher-order interaction terms, guaranteeing an unattenuated gradient highway from the output loss straight back to layer 1. Yet a single 2,048-wide stream introduces a severe <strong>representation bottleneck</strong>: all 40 decoder layers (80 sublayers) read from and write into the exact same 2,048 coordinates. Early lexical and positional signals, mid-layer syntactic and routing features, and late-layer vocabulary projections must share one crowded vector space—forcing <em>feature superposition</em> and destructive interference whenever a deep sublayer overwrites a subspace still needed downstream.</p>
+<div class="grid2">
+  <div class="card">
+    <h4>Unconstrained Hyper-Connections</h4>
+    <p><code>H′ = A<sub>res</sub> H + B y<sup>⊤</sup></code></p>
+    <p>A learned 4×4 cross-stream matrix <code>A<sub>res</sub></code> mixes rows on the bypass path. Across 80 sublayers, the skip product <code>∏ A<sub>res,l</sub></code> can compound eigenvalues above or below 1 (e.g., 1.03<sup>80</sup> ≈ 10.6; 0.97<sup>80</sup> ≈ 0.087), risking signal explosion or collapse unless projected onto a constrained manifold such as doubly stochastic Birkhoff matrices.</p>
+  </div>
+  <div class="card">
+    <h4>Qwen4 Identity-Bypass Gated Residuals</h4>
+    <p><code>H′ = H + a y<sup>⊤</sup></code></p>
+    <p>Fixes the stream-to-stream transition matrix strictly to the identity <code>A<sub>res</sub> = I<sub>4</sub></code>. Every stream retains an exact unit-eigenvalue gradient highway while quadrupling persistent working memory to 8,192 channels. Cross-stream communication occurs exclusively through the gated read <em>x</em> and rank-1 write <code>a y<sup>⊤</sup></code>.</p>
+  </div>
+</div>
+
 <figure>
 <svg viewBox="0 0 600 308" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Four horizontal residual paths send features to one gated read, run one sublayer, then receive four scaled copies of the result.">
   <defs><marker id="stArrow" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
@@ -33,6 +50,34 @@
 <p>The root mean square measures a vector’s typical magnitude. Each stream gets its own denominator. A large activation in row 1 therefore cannot shrink row 2 through the normalization denominator. For row <em>i</em>, feature <em>j</em> and width <em>d</em> = 2,048, the text mixer computes</p>
 <div class="equation">Nᵢⱼ = (1 + wᵢⱼ) Hᵢⱼ / √(10⁻⁶ + Σₖ Hᵢₖ² / d)</div>
 <p>The learned parameter <em>w</em> offsets a unit gain. This RMSNorm computes in float32, then casts back to the activation type. Unlike LayerNorm it keeps the mean. For example, [3, 4] with zero gain offsets has RMS √12.5 and becomes approximately [0.849, 1.131]. Both entries remain positive. The small constant keeps division well-defined for an all-zero stream.</p>
+<p>Parameterizing the scale as <code>(1 + w)</code> with <code>w</code> initialized to <code>0</code> matters directly under AdamW decoupled weight decay (<code>θ ← (1 − ηλ)θ</code>). On a conventional gain <code>γ</code> initialized at <code>1</code>, weight decay continuously pulls <code>γ → 0</code> unless normalization weights are manually exempted from decay. With <code>(1 + w)</code>, weight decay shrinks <code>w → 0</code>, nudging every channel’s gain gently back toward the neutral identity <code>1.0</code> instead of collapsing activations toward zero.</p>
+<div class="wide">
+<table>
+  <thead>
+    <tr><th>Variant</th><th>Formula</th><th>Where used</th><th>Key properties</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>LayerNorm</strong></td>
+      <td><code>γ (x − μ) / √(σ² + ε) + β</code></td>
+      <td>Qwen4 ViT vision blocks</td>
+      <td>Centers mean to 0; shift- &amp; scale-invariant; learns both gain <code>γ</code> and bias <code>β</code>.</td>
+    </tr>
+    <tr>
+      <td><strong>Standard RMSNorm</strong></td>
+      <td><code>γ x / √(ε + Σ x<sub>k</sub>² / d)</code></td>
+      <td>Classic LLaMA / Qwen2–3 layers</td>
+      <td>Drops mean subtraction &amp; bias for speed; weight decay pulls <code>γ → 0</code> unless excluded.</td>
+    </tr>
+    <tr>
+      <td><strong>Qwen4 Zero-Centered Grouped RMSNorm</strong></td>
+      <td><code>(1 + w<sub>ij</sub>) H<sub>ij</sub> / √(10<sup>−6</sup> + Σ<sub>k</sub> H<sub>ik</sub>² / d)</code></td>
+      <td>Qwen4 4-stream text mixers</td>
+      <td>Independent RMS per 2,048-d stream; float32 accumulation; weight decay pulls <code>w → 0</code> (gain → 1).</td>
+    </tr>
+  </tbody>
+</table>
+</div>
 
 <h2 id="read-write">Read by feature, write by stream</h2>
 <p>Flatten N into a column <em>n</em>. The sigmoid σ(z) = 1/(1 + e<sup>−z</sup>) gives a gate between zero and one. SiLU(z) = z σ(z) provides a smooth nonlinearity between two projections.</p>
@@ -43,7 +88,187 @@ x = ¼ Σᵢ Gᵢ ⊙ Nᵢ &nbsp; ∈ ℝ²⁰⁴⁸</div>
 <div class="equation">a = 2 σ(W<sub>inject</sub> n / 4) &nbsp; ∈ ℝ⁴<br>
 y = F(x) &nbsp; ∈ ℝ²⁰⁴⁸<br>
 H′ᵢ = Hᵢ + aᵢ y</div>
-<p>The injection matrix has four rows and 8,192 columns. A zero logit gives unit injection. Suppose four identical streams all have 2 in one coordinate and the block returns −0.4 there. With scales [0.5, 1, 1.5, 0.25], the next coordinates are [1.8, 1.6, 1.4, 1.9]. A single shared update has broken the initial symmetry. Within a stream, every coordinate gets the same scale. Across the four rows the update is an outer product <em>a y</em><sup>T</sup> of rank at most one.</p>
+<p>The injection matrix has four rows and 8,192 columns. A zero logit gives unit injection. Suppose four identical streams all have 2 in one coordinate and the block returns −0.4 there. With scales [0.5, 1, 1.5, 0.25], the next coordinates are [1.8, 1.6, 1.4, 1.9]. A single shared update has broken the initial symmetry. Within a stream, every coordinate gets the same scale. Across the four rows the update is an outer product <em>a y</em><sup>⊤</sup> of rank at most one.</p>
+
+<figure>
+<svg viewBox="0 0 600 284" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Exact tensor shapes through one Qwen4 gated residual mixer: H passes through per-stream RMSNorm, splits into a 256-wide low-rank feature-wise read gate feeding F(x) and a 4-scalar stream-wise write gate forming the rank-1 update a y transpose added to the identity bypass H.">
+  <defs>
+    <marker id="st-rw-arr" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker>
+    <marker id="st-rw-arrc" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#e77250"/></marker>
+  </defs>
+  <g fill="none" stroke="#087c73" stroke-width="1.8" marker-end="url(#st-rw-arr)">
+    <path d="M80 133H92"/>
+    <path d="M135 106V22H453V32"/>
+    <path d="M176 133H187V61H196"/>
+    <path d="M286 61H302"/>
+    <path d="M392 61H408"/>
+    <path d="M496 61H512"/>
+    <path d="M552 88V130H414V176"/>
+    <path d="M45 160V266H534V221"/>
+  </g>
+  <g fill="none" stroke="#e77250" stroke-width="1.8" marker-end="url(#st-rw-arrc)">
+    <path d="M187 133V205H196"/>
+    <path d="M318 205H342"/>
+    <path d="M484 205H518"/>
+    <path d="M548 205H570"/>
+  </g>
+  <rect x="10" y="106" width="70" height="54" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="94" y="106" width="82" height="54" rx="7" fill="#f8fbfa" stroke="#087c73"/>
+  <rect x="198" y="34" width="88" height="54" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="304" y="34" width="88" height="54" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+  <rect x="410" y="34" width="86" height="54" rx="7" fill="#9be0cc" stroke="#087c73"/>
+  <rect x="514" y="34" width="76" height="54" rx="7" fill="#172d33"/>
+  <rect x="198" y="178" width="120" height="54" rx="7" fill="#fff1de" stroke="#e77250"/>
+  <rect x="344" y="178" width="140" height="54" rx="7" fill="#ffc7ac" stroke="#e77250"/>
+  <circle cx="534" cy="205" r="14" fill="#fff1de" stroke="#e77250" stroke-width="1.8"/>
+  <g text-anchor="middle" fill="#172d33" font-size="12">
+    <text x="294" y="15" fill="#087c73" font-weight="600">N (4×2048) normalized streams</text>
+    <text x="45" y="128" font-weight="bold">H</text><text x="45" y="148" fill="#506769">4×2048</text>
+    <text x="135" y="128" font-weight="bold">RMSNorm</text><text x="135" y="148" fill="#506769">n/4 (8192)</text>
+    <text x="242" y="56" font-weight="bold">W↓ · SiLU</text><text x="242" y="76" fill="#506769">8192→256</text>
+    <text x="348" y="56" font-weight="bold">W↑ · σ</text><text x="348" y="76" fill="#506769">G (4×2048)</text>
+    <text x="453" y="56" font-weight="bold">¼ Σ Gᵢ⊙Nᵢ</text><text x="453" y="76" fill="#172d33">x (2048)</text>
+    <text x="552" y="56" fill="#ffffff" font-weight="bold">F(x)</text><text x="552" y="76" fill="#d6f3ea">y (2048)</text>
+    <text x="484" y="122" fill="#087c73" font-weight="600">y (2048)</text>
+    <text x="258" y="200" font-weight="bold">W_inject · 2σ</text><text x="258" y="220" fill="#506769">a ∈ (0, 2)⁴</text>
+    <text x="414" y="200" font-weight="bold">Rank-1: a yᵀ</text><text x="414" y="220" fill="#172d33">4 × 2048</text>
+    <text x="534" y="210" font-size="16" font-weight="bold">+</text>
+    <text x="582" y="210" font-size="13" font-weight="bold">H′</text>
+    <text x="290" y="258" fill="#087c73" font-weight="600">Identity bypass: H (4×2048) → H′ = H + a yᵀ</text>
+  </g>
+</svg>
+<figcaption>Complete dataflow and tensor dimensions of one Qwen4 gated residual mixer. The top path computes 8,192 feature-wise read gates through a rank-256 bottleneck; the bottom path produces four stream-wise write scalars in (0, 2) for a rank-1 update.</figcaption>
+</figure>
+
+<figure id="stream-demo">
+<figcaption><strong>Interactive lab: 4-stream symmetry breaking.</strong> All four streams begin identically at <code>1.00</code> in a single coordinate. Adjust the sublayer output <em>y</em> and the four injection logits <em>z₁…z₄</em>, then click <em>Apply sublayer step</em> to watch the rank-1 update <code>a yᵀ</code> specialize each stream.</figcaption>
+<div class="btn-row">
+  <button type="button" id="st-pre-uniform">Uniform init</button>
+  <button type="button" id="st-pre-spec1">Specialize stream 1</button>
+  <button type="button" id="st-pre-supp4">Suppress stream 4</button>
+  <button type="button" id="st-step" aria-pressed="true">Apply sublayer step</button>
+  <button type="button" id="st-reset">Reset</button>
+</div>
+<div class="controls">
+  <label style="flex:1 1 130px">Sublayer y: <output id="st-y-out">-0.4</output><input id="st-y" type="range" min="-2" max="2" step="0.1" value="-0.4"></label>
+  <label style="flex:1 1 100px">z₁: <output id="st-z1-out">-1.1</output><input id="st-z1" type="range" min="-3" max="3" step="0.1" value="-1.1"></label>
+  <label style="flex:1 1 100px">z₂: <output id="st-z2-out">0.0</output><input id="st-z2" type="range" min="-3" max="3" step="0.1" value="0.0"></label>
+  <label style="flex:1 1 100px">z₃: <output id="st-z3-out">1.1</output><input id="st-z3" type="range" min="-3" max="3" step="0.1" value="1.1"></label>
+  <label style="flex:1 1 100px">z₄: <output id="st-z4-out">-1.9</output><input id="st-z4" type="range" min="-3" max="3" step="0.1" value="-1.9"></label>
+</div>
+<svg id="st-sim-svg" viewBox="0 0 600 186" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Live bar chart of four residual stream coordinates and their injection scales a_i = 2 sigma(z_i)." style="margin-top:14px">
+  <line x1="250" y1="22" x2="250" y2="156" stroke="#cededb" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <g font-size="11.5" fill="#506769" text-anchor="middle">
+    <text x="150" y="15">−2</text><text x="250" y="15">0</text><text x="350" y="15">+2</text><text x="450" y="15">+4</text>
+  </g>
+  <g id="st-bars"></g>
+  <text id="st-status" x="300" y="176" text-anchor="middle" font-size="12.5" fill="#172d33">Step 0 · Streams identical [1.00, 1.00, 1.00, 1.00]</text>
+</svg>
+</figure>
+<script>
+(() => {
+  const root = document.getElementById('stream-demo');
+  if (!root) return;
+  const yIn = document.getElementById('st-y');
+  const zIns = ['st-z1', 'st-z2', 'st-z3', 'st-z4'].map(id => document.getElementById(id));
+  const yOut = document.getElementById('st-y-out');
+  const zOuts = ['st-z1-out', 'st-z2-out', 'st-z3-out', 'st-z4-out'].map(id => document.getElementById(id));
+  const barsG = document.getElementById('st-bars');
+  const statusEl = document.getElementById('st-status');
+  const ns = 'http://www.w3.org/2000/svg';
+
+  let H = [1.0, 1.0, 1.0, 1.0];
+  let step = 0;
+
+  const sig2 = z => 2 / (1 + Math.exp(-z));
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const xOf = v => 250 + clamp(v, -2.8, 4.35) * 50;
+
+  function render() {
+    const y = Number(yIn.value) || 0;
+    yOut.textContent = y.toFixed(1);
+    const zs = zIns.map((el, i) => {
+      const v = Number(el.value) || 0;
+      zOuts[i].textContent = v.toFixed(1);
+      return v;
+    });
+    const as = zs.map(sig2);
+
+    while (barsG.firstChild) barsG.removeChild(barsG.firstChild);
+    const colors = ['#087c73', '#2d998d', '#67cdb4', '#e77250'];
+    for (let i = 0; i < 4; i++) {
+      const rowY = 30 + i * 32;
+      const val = H[i];
+      const delta = as[i] * y;
+
+      const lbl = document.createElementNS(ns, 'text');
+      lbl.setAttribute('x', '16');
+      lbl.setAttribute('y', String(rowY + 15));
+      lbl.setAttribute('font-size', '13');
+      lbl.setAttribute('font-weight', 'bold');
+      lbl.setAttribute('fill', '#172d33');
+      lbl.textContent = 'H' + (i + 1) + '  a=' + as[i].toFixed(2);
+      barsG.appendChild(lbl);
+
+      const track = document.createElementNS(ns, 'rect');
+      track.setAttribute('x', '106');
+      track.setAttribute('y', String(rowY));
+      track.setAttribute('width', '364');
+      track.setAttribute('height', '22');
+      track.setAttribute('rx', '4');
+      track.setAttribute('fill', '#f2f7f6');
+      barsG.appendChild(track);
+
+      const x0 = xOf(0);
+      const x1 = xOf(val);
+      const bx = Math.min(x0, x1);
+      const bw = Math.max(2, Math.abs(x1 - x0));
+      const bar = document.createElementNS(ns, 'rect');
+      bar.setAttribute('x', bx.toFixed(1));
+      bar.setAttribute('y', String(rowY + 3));
+      bar.setAttribute('width', bw.toFixed(1));
+      bar.setAttribute('height', '16');
+      bar.setAttribute('rx', '3');
+      bar.setAttribute('fill', colors[i]);
+      barsG.appendChild(bar);
+
+      const read = document.createElementNS(ns, 'text');
+      read.setAttribute('x', '586');
+      read.setAttribute('y', String(rowY + 15));
+      read.setAttribute('text-anchor', 'end');
+      read.setAttribute('font-size', '12');
+      read.setAttribute('fill', '#172d33');
+      const dStr = (delta >= 0 ? '+' : '') + delta.toFixed(2);
+      read.textContent = val.toFixed(2) + ' (' + dStr + ')';
+      barsG.appendChild(read);
+    }
+    const spread = Math.max(...H) - Math.min(...H);
+    statusEl.textContent = 'Step ' + step + ' · Spread max−min = ' + spread.toFixed(2) + ' · Next Δ = aᵢ · y shown in parentheses';
+  }
+
+  root.addEventListener('input', render);
+  document.getElementById('st-step').addEventListener('click', () => {
+    const y = Number(yIn.value) || 0;
+    H = H.map((v, i) => v + sig2(Number(zIns[i].value) || 0) * y);
+    step += 1;
+    render();
+  });
+  document.getElementById('st-reset').addEventListener('click', () => {
+    H = [1.0, 1.0, 1.0, 1.0];
+    step = 0;
+    render();
+  });
+  function applyPreset(yVal, zVals) {
+    yIn.value = String(yVal);
+    zIns.forEach((el, i) => { el.value = String(zVals[i]); });
+    render();
+  }
+  document.getElementById('st-pre-uniform').addEventListener('click', () => applyPreset(0.4, [0, 0, 0, 0]));
+  document.getElementById('st-pre-spec1').addEventListener('click', () => applyPreset(0.6, [1.8, -0.6, -1.2, -1.5]));
+  document.getElementById('st-pre-supp4').addEventListener('click', () => applyPreset(-0.5, [0.6, 0.2, -0.2, -2.5]));
+  render();
+})();
+</script>
 
 <h2 id="decoder-order">Put the two sublayers in order</h2>
 <figure>
@@ -61,4 +286,24 @@ H′ᵢ = Hᵢ + aᵢ y</div>
 <figcaption>One of 40 decoder layers. Each green box expands to the first diagram with independent weights. The second read sees the first update.</figcaption>
 </figure>
 <p>Count layers from one. Only layer 2 adds the <a href="ple.html">n-gram embedding branch</a> before the first read. Layers 1–3 use <a href="delta.html">Gated DeltaNet</a> and layer 4 uses <a href="qsa.html">Qwen Sparse Attention</a>. Repeat this quartet ten times, with distinct parameters. Every layer then applies a <a href="experts.html">mixture of experts</a>. After 80 read–write operations, a final mixer performs only the normalized gated read. Its 2,048 outputs per position feed the vocabulary projection.</p>
+
+<h3 id="stream-cost">Parameter &amp; activation memory accounting</h3>
+<p>Every gated residual mixer is dense—every token executes all of its weights—so exact accounting clarifies the architectural tradeoff between wider residual capacity and fixed sublayer compute:</p>
+<div class="wide">
+<table>
+  <thead>
+    <tr><th>Component</th><th>Shape / formula</th><th>Parameters</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Grouped RMSNorm (per mixer)</td><td><code>4 × 2,048</code></td><td>8,192</td></tr>
+    <tr><td>Read bottleneck (<code>W<sub>down</sub>, W<sub>up</sub></code>)</td><td><code>2 × 8,192 × 256</code></td><td>4,194,304</td></tr>
+    <tr><td>Write injection (<code>W<sub>inject</sub></code>)</td><td><code>4 × 8,192</code></td><td>32,768</td></tr>
+    <tr><td><strong>One Read + Write mixer</strong></td><td>Sum of above</td><td><strong>4,235,264</strong></td></tr>
+    <tr><td>80 sublayer mixers (40 layers × 2)</td><td><code>80 × 4,235,264</code></td><td>338,821,120</td></tr>
+    <tr><td>Final read-only mixer (before <code>lm_head</code>)</td><td><code>8,192 + 4,194,304</code></td><td>4,202,496</td></tr>
+    <tr><td><strong>Total across decoder</strong></td><td>All 81 mixers combined</td><td><strong>343,023,616 (343.02M)</strong></td></tr>
+  </tbody>
+</table>
+</div>
+<p>Those <strong>343.02M active parameters</strong> account for roughly 10% of the model’s ~3.3B–3.8B active parameter budget per token. Activation tensors on the residual highway widen <code>4×</code> (from <code>T × 2,048</code> to <code>T × 8,192</code>, or 16 KiB/token in BF16), while the expensive sublayers <em>F</em>—Gated DeltaNet, QSA, and the MoE experts—remain strictly at width 2,048 (<code>1×</code> FLOPs and <code>1×</code> recurrent/KV cache width).</p>
 <aside>Compare the general <a href="https://arxiv.org/abs/2409.19606">Hyper-Connections paper</a> with the <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L1357-L1433">Qwen4 gated residual and decoder code</a>. In this implementation, the bypass itself is an identity. Cross-stream interaction occurs through the gates and shared block.</aside>

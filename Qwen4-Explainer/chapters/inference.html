@@ -7,18 +7,63 @@
 <g text-anchor="middle" font-size="16" fill="#172d33"><text x="123" y="26">Prefill</text><text x="426" y="26">Decode →</text><text x="123" y="75">x₁   x₂   x₃   …   xₙ</text><text x="310" y="75">y₁</text><text x="426" y="75">y₂</text><text x="542" y="75">y₃</text><text x="298" y="157">Growing keys and values · fixed recurrent states</text><text x="298" y="178">Short convolution histories · recent token IDs</text></g></svg><figcaption>The last prompt position predicts y₁. Feeding y₁ back produces the distribution for y₂. Every arrow advances the same logical sequence.</figcaption></figure>
 <p>In <strong>prefill</strong>, all input IDs are known. Matrix products can process many rows at once, attention can mask future positions and recurrent kernels can operate on chunks. Only the last row needs a vocabulary projection to start ordinary decoding. In <strong>decode</strong>, a new row at every layer interacts with saved state. Reusing the prefix avoids recomputing it.</p>
 <p>Weights can be shared by unrelated requests. Their evolving state must remain separate. Two requests with an identical prefix can reuse a snapshot if it includes the recurrent matrices, convolutions, positions and n-gram history as well as attention keys and values. Branching after the prefix requires independent updates.</p>
+<h2 id="roofline"><span class="badge">Foundation</span> The roofline: compute-bound prefill vs. bandwidth-bound decode</h2>
+<p>Why is generating one token so much slower per FLOP than ingesting a 10,000-token prompt? The answer is <strong>arithmetic intensity</strong>: the ratio of floating-point operations performed to bytes moved from GPU high-bandwidth memory (HBM). Every accelerator has a <em>ridge point</em> equal to peak compute divided by peak memory bandwidth—for an NVIDIA H100 SXM5 running BF16 Tensor Cores, <code>989 TFLOP/s ÷ 3.35 TB/s ≈ 295 FLOPs/Byte</code>. Operations below the ridge point stall waiting on HBM; operations above it saturate Tensor Cores.</p>
+<figure>
+<svg viewBox="0 0 600 232" role="img" aria-label="Log-log roofline plot for H100 BF16 showing memory-bandwidth ceiling at 3.35 terabytes per second meeting the 989 TFLOP per second compute ceiling at the 295 FLOPs per byte ridge point. Batch-1 decode sits at 1 FLOP per byte in the bandwidth-bound zone, batched decode and MTP move up the ramp, and long prefill sits on the compute ceiling.">
+<polygon points="72,178 72,163 449,40 449,178" fill="#fff1de" opacity="0.72"/>
+<rect x="449" y="40" width="117" height="138" fill="#d6f3ea" opacity="0.72"/>
+<g stroke="#dbe5e3" stroke-width="1">
+<path d="M72 132H566M72 86H566M72 40H566"/>
+<path d="M100 26V178M241 26V178M383 26V178M524 26V178"/>
+</g>
+<path d="M449 40V178" stroke="#506769" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M72 26V178H566" fill="none" stroke="#172d33" stroke-width="1.8"/>
+<path d="M72 163L449 40H566" fill="none" stroke="#087c73" stroke-width="3"/>
+<path d="M262 84L269 96" stroke="#172d33" stroke-width="1.2"/>
+<circle cx="100" cy="154" r="5.5" fill="#e77250" stroke="white" stroke-width="1.5"/>
+<circle cx="270" cy="98" r="5.5" fill="#087c73" stroke="white" stroke-width="1.5"/>
+<circle cx="449" cy="40" r="5" fill="#172d33" stroke="white" stroke-width="1.5"/>
+<circle cx="510" cy="40" r="5.5" fill="#087c73" stroke="white" stroke-width="1.5"/>
+<g fill="#172d33" font-size="11">
+<g text-anchor="end">
+<text x="65" y="181">1</text><text x="65" y="135">10</text><text x="65" y="89">100</text><text x="65" y="43">1k</text>
+</g>
+<g text-anchor="middle">
+<text x="100" y="194">1</text><text x="241" y="194">10</text><text x="383" y="194">100</text><text x="524" y="194">1,000</text>
+<text x="319" y="218" font-size="12" font-weight="bold">Arithmetic Intensity · FLOPs / Byte (log scale · H100 BF16 ref.)</text>
+<text x="449" y="21" font-size="11.5" font-weight="bold">Ridge · 295 FLOPs/B</text>
+<text x="508" y="68" font-size="11.5" font-weight="bold" fill="#046e62">Long Prefill</text>
+<text x="508" y="84" font-size="11" fill="#046e62">Compute-bound</text>
+<text x="508" y="100" font-size="10.5" fill="#506769">989 TFLOP/s</text>
+</g>
+<text x="20" y="102" text-anchor="middle" font-size="12" font-weight="bold" transform="rotate(-90 20 102)">Achieved TFLOP/s (log)</text>
+<text x="148" y="155" font-size="11.5" font-weight="bold" fill="#a8481d">Batch-1 Decode (~1 FLOP/B)</text>
+<text x="148" y="170" font-size="10.5" fill="#506769">Bandwidth-bound (~3.4 TFLOP/s)</text>
+<text x="260" y="79" text-anchor="end" font-size="11.5" font-weight="bold">Batched Decode / MTP</text>
+<text x="441" y="122" text-anchor="end" font-size="11" fill="#506769">3.35 TB/s HBM3 ramp</text>
+</g>
+</svg>
+<figcaption>Roofline model for dense BF16 GEMMs on an H100 SXM5. At batch size 1, a matrix-vector multiply loads 2 bytes per weight to perform 2 FLOPs (1 FLOP/Byte), leaving over 99% of Tensor Core peak idle.</figcaption>
+</figure>
+<div class="equation">Batch-1 decode ceiling ≈ HBM_bandwidth / (Active_weights × bytes_per_weight)<br>Qwen4-35B-A3B (BF16): 3,350 GB/s ÷ (6.64 to 7.66 GB/token) ≈ 440–500 tok/s</div>
+<p>In Qwen4-35B-A3B, generating one token reads roughly <strong>3.32B to 3.83B active BF16 parameters</strong> (~6.64–7.66 GB of weights, before KV cache reads and kernel overhead). Even with <em>infinite</em> compute, a single H100 cannot stream those BF16 bytes faster than ~440–500 tokens/sec at batch 1. Three core serving techniques directly attack this bandwidth wall: <strong>weight &amp; cache quantization</strong> (shrinking bytes moved per parameter), <strong>continuous batching</strong> (amortizing each weight fetch across many concurrent sequences), and <strong>MTP speculative decoding</strong> (verifying <em>K</em> + 1 draft tokens with a single weight pass).</p>
 <h2 id="memory">What does a million tokens cost?</h2>
 <p>For one sequence of length L, each QSA layer stores K and V for two heads of width 256. Each completed group adds one 128-element index key. Count two bytes per cached number and four bytes per DeltaNet state element in this simplified layout.</p>
 <div class="equation">KV bytes = L × 10 × 2 × 2 × 256 × 2<br>Index bytes = ⌊L / 4⌋ × 10 × 128 × 2<br>Recurrent bytes = 30 × 32 × 128² × 4</div>
 <figure><label for="length">Context length · <output id="count"></output> tokens</label><input type="range" min="10" max="20" step="1" value="17" id="length" style="width:100%">
-<div id="storage" aria-live="polite"></div><figcaption>One sequence. Bars show shares of this subtotal. Excludes vision processing, weights, logits, incomplete groups, convolution buffers, draft state, allocation overhead and scratch space.</figcaption></figure>
+<div id="storage" aria-live="polite"></div>
+<div id="storage-quant" style="margin-top:16px;padding-top:14px;border-top:1px dashed #cededb" aria-live="polite"></div>
+<figcaption>One sequence. Top: simplified BF16 KV/index + FP32 DeltaNet layout. Bottom: Qwen4’s native quantized cache layout (NVFP4 KV at 4.5 bits/element + FP8 index keys + FP32 DeltaNet). Excludes vision processing, weights, logits, incomplete groups, convolution buffers, draft state, allocation overhead and scratch space.</figcaption></figure>
 <script>
 {
 const slider=document.getElementById('length')
 slider.oninput=()=>{
 const n=2**slider.value,mb=[n*20480/2**20,n*640/2**20,60],total=mb.reduce((a,b)=>a+b)
+const qmb=[n*5760/2**20,n*320/2**20,60],qtot=qmb.reduce((a,b)=>a+b)
 document.getElementById('count').value=n.toLocaleString('en-US')
 document.getElementById('storage').innerHTML=mb.map((m,i)=>'<p>'+['QSA keys and values','Index keys','DeltaNet matrices'][i]+' · '+m.toLocaleString('en-US')+' MiB</p><div style="height:14px;background:#eef4f3"><div style="height:100%;background:'+['#087c73','#e77250','#60bfa7'][i]+';width:'+m/total*100+'%"></div></div>').join('')+'<p><strong>Subtotal · '+(total/1024).toFixed(3)+' GiB</strong></p>'
+document.getElementById('storage-quant').innerHTML='<p><span class="badge novel">Qwen4 Native Cache</span> <strong>NVFP4 KV + FP8 Indexer + FP32 DeltaNet</strong></p>'+qmb.map((m,i)=>'<p style="font-size:14px;margin:4px 0">'+['NVFP4 QSA K/V (4.5 b/elem)','FP8 Index keys (1 B/elem)','FP32 DeltaNet state'][i]+' · '+m.toLocaleString('en-US',{maximumFractionDigits:2})+' MiB</p><div style="height:10px;background:#eef4f3"><div style="height:100%;background:'+['#087c73','#e77250','#60bfa7'][i]+';width:'+m/total*100+'%"></div></div>').join('')+'<p style="margin-top:8px"><strong>Quantized subtotal · '+(qtot/1024).toFixed(3)+' GiB</strong> <span class="muted">('+(total/qtot).toFixed(2)+'× smaller than BF16 at this length; bars scaled to BF16 subtotal)</span></p>'
 };slider.oninput()
 }
 </script>
@@ -26,6 +71,25 @@ document.getElementById('storage').innerHTML=mb.map((m,i)=>'<p>'+['QSA keys and 
 <h3>Moving data can dominate arithmetic</h3>
 <p>BF16 uses 16 bits per weight. Quantizing to eight bits can roughly halve that payload before scales and metadata. A group of weights can share a scale s, with reconstructed values s × round(w/s) subject to clipping. Rounding error can change logits. Weight precision, cache precision and the precision used to accumulate sums are separate choices.</p>
 <p>During small-batch decode, fetching selected expert weights can take longer than multiplying them. Grouping tokens by expert makes the same weights useful to multiple rows. Across devices this may require dispatching rows to their owning device and sending outputs back. The large PLE table has a different access pattern. A server can keep it in host memory and fetch the few selected rows, trading accelerator space for transfer latency.</p>
+<h3>Precision &amp; quantization formats</h3>
+<p>Floating-point formats trade exponent range against mantissa precision. Shrinking KV caches to 4 bits traditionally hurts long-context recall because a single outlier channel stretches the quantization scale for an entire head. Qwen4 addresses this with <strong>quantization-aware training (QAT)</strong> directly targeting <strong>NVFP4</strong> micro-block KV caches:</p>
+<table>
+<thead><tr><th>Format</th><th>Bit layout (S / E / M)</th><th>Effective size</th><th>Scaling granularity</th><th>Primary role in Qwen4</th></tr></thead>
+<tbody>
+<tr><td><strong>FP32</strong></td><td>1 / 8 / 23</td><td>32 bits (4 B)</td><td>None</td><td>DeltaNet recurrent states, RMSNorm, softmax &amp; GEMM accumulators</td></tr>
+<tr><td><strong>BF16</strong></td><td>1 / 8 / 7</td><td>16 bits (2 B)</td><td>None</td><td>Reference checkpoint weights &amp; baseline activations</td></tr>
+<tr><td><strong>FP8 (E4M3)</strong></td><td>1 / 4 / 3</td><td>8 bits (1 B)</td><td>Per-block / per-tensor</td><td>QSA indexer keys (0.313 GiB @ 1M) &amp; quantized linear weights</td></tr>
+<tr><td><strong>NVFP4 (E2M1)</strong></td><td>1 / 2 / 1</td><td><strong>4.5 bits (0.5625 B)</strong></td><td>1 FP8 scale / 16 values + FP32 tensor scale</td><td>QAT-trained QSA KV cache (5.625 GiB @ 1M — 3.6× smaller than BF16)</td></tr>
+</tbody>
+</table>
+<p class="math-note">Each 16-element NVFP4 micro-block stores 16 × 4 = 64 data bits plus one 8-bit FP8 E4M3 scale factor = 72 bits, or exactly 4.5 bits per cached coordinate (0.5625 bytes), plus a negligible per-tensor FP32 scale.</p>
+<h3 id="serving-systems">Serving systems: PagedAttention, prefix caching &amp; hybrid state</h3>
+<p>Allocating a contiguous 1M-token KV buffer per request would waste over 90% of GPU memory on short replies. Production engines like vLLM and SGLang solve this with three mechanisms—and Qwen4’s hybrid design adds an important twist to the third:</p>
+<ul>
+<li><strong>PagedAttention (virtual KV paging):</strong> Splits each sequence’s QSA KV cache and pooled index keys into fixed-size physical memory blocks tracked by a logical block table (analogous to OS virtual memory), eliminating external fragmentation and allowing near-100% HBM utilization across concurrent requests.</li>
+<li><strong>Continuous batching &amp; chunked prefill:</strong> Iteration-level scheduling inserts newly arrived prompts and evicts finished generations every decode step rather than waiting for the longest sequence in a static batch. Chunked prefill slices a massive 128K prompt into small chunks interleaved with active decode batches, keeping time-between-tokens (TBT) smooth.</li>
+<li><strong>Hybrid prefix caching:</strong> Reusing a shared system prompt or document prefix across requests in a pure Transformer requires only pointing two block tables at the same read-only KV pages. In Qwen4, a cached prefix checkpoint must snapshot <em>all four</em> state types at the prefix boundary: the QSA KV &amp; index pages, the <strong>60 MiB Gated DeltaNet state matrices</strong>, the short depthwise convolution ring buffers (for both GDN and layer-2 PLE), and the trailing <strong>2 token IDs</strong> needed for the next trigram PLE hash.</li>
+</ul>
 <h2 id="mtp">Draft more than one step</h2>
 <p>The released model adds one <strong>multi-token prediction</strong> (MTP) layer trained for multiple steps. It is an auxiliary proposer. Ordinary next-token prediction ends at the main head. A compatible engine can use the extra layer repeatedly to propose several continuations before paying for another pass through all 40 layers.</p>
 <figure><svg viewBox="0 0 600 262" role="img" aria-label="A normalized token embedding and normalized four-stream residual feed a projection and one draft layer. Proposed tokens are verified together.">
@@ -38,3 +102,41 @@ document.getElementById('storage').innerHTML=mb.map((m,i)=>'<p>'+['QSA keys and 
 <h3>Why sampling needs a correction</h3>
 <p>Let q propose a token a and p be the target distribution at that prefix. Accept with probability min(1, p(a)/q(a)). A proposal with q = 0.6 and p = 0.3 survives half the time. On rejection sample from the normalized positive part of p − q. The accepted mass for any token is min(p,q). Adding the missing mass max(p − q,0) restores p exactly in ideal arithmetic.</p>
 <p>See <a href="https://arxiv.org/abs/2211.17192">Leviathan et al.</a> for the proof and <a href="https://vllm.ai/blog/2026-12-04-qwen4-35b-a3b">vLLM’s Qwen4 implementation notes</a> for a three-draft deployment. Actual speed depends on acceptance, batch size and how much verification work overlaps.</p>
+<div class="grid2">
+<div class="card">
+<h4><span class="badge novel">Qwen4</span> Index sharing across MTP steps</h4>
+<p>At 1M context, re-scanning 262,144 pooled QSA index keys on every draft iteration would make drafting expensive. Qwen4 supports <code>index_share_for_mtp_iteration</code>: reusing the QSA indexer’s top-block selections across multi-step draft iterations so the draft layer avoids redundant full-context index scans.</p>
+</div>
+<div class="card">
+<h4><span class="badge novel">Hybrid</span> DeltaNet state rollback</h4>
+<p>In a pure Transformer, rejecting draft token 2 of 3 simply rewinds the KV cache length pointer. In Qwen4, advancing Gated DeltaNet permanently decays and overwrites its 30 × 32 state matrices and conv buffers. Engines must therefore snapshot or checkpoint recurrent states before verification and roll back to the last accepted position on any rejection.</p>
+</div>
+</div>
+<figure id="mtp-demo">
+<p><strong>Interactive lab · Speculative decoding speedup calculator</strong></p>
+<p class="muted" style="font-size:14px">Under an idealized i.i.d. token acceptance rate <em>α</em> and <em>K</em> draft steps per target verification pass, the expected accepted tokens (including the bonus verifier token when all <em>K</em> match) is <code>E[tokens] = (1 − α<sup>K+1</sup>) / (1 − α)</code>, while wall-clock cost relative to one target pass is <code>1 + K·c</code>.</p>
+<div class="controls">
+<label>Draft steps K: <output id="mtp-k-val">3</output><input id="mtp-k" type="range" min="1" max="5" step="1" value="3"></label>
+<label>Acceptance rate α: <output id="mtp-a-val">0.75</output><input id="mtp-a" type="range" min="0.30" max="0.95" step="0.01" value="0.75"></label>
+<label>Draft / target cost c: <output id="mtp-c-val">0.06</output><input id="mtp-c" type="range" min="0.02" max="0.25" step="0.01" value="0.06"></label>
+</div>
+<output id="mtp-out" class="equation" style="display:block;margin-top:14px" aria-live="polite"></output>
+<figcaption>Assumes target verification of K + 1 tokens takes roughly the same time as 1 decode step (valid in the memory-bandwidth-bound regime) and ignores rollback overhead.</figcaption>
+</figure>
+<script>
+(() => {
+ const kEl=document.getElementById('mtp-k'), aEl=document.getElementById('mtp-a'), cEl=document.getElementById('mtp-c'), out=document.getElementById('mtp-out');
+ function calc(){
+  const K=Number(kEl.value), a=Number(aEl.value), c=Number(cEl.value);
+  document.getElementById('mtp-k-val').textContent=K;
+  document.getElementById('mtp-a-val').textContent=a.toFixed(2);
+  document.getElementById('mtp-c-val').textContent=c.toFixed(2);
+  const etok = Math.abs(1-a)<1e-6 ? K+1 : (1 - Math.pow(a, K+1)) / (1 - a);
+  const cost = 1 + K*c;
+  const spd = etok / cost;
+  out.textContent = 'E[tokens] = ' + etok.toFixed(2) + ' tokens / verify step  ·  Cycle cost = ' + cost.toFixed(2) + '×  ·  Effective speedup = ' + spd.toFixed(2) + '×';
+ }
+ [kEl,aEl,cEl].forEach(el=>el.addEventListener('input',calc));
+ calc();
+})();
+</script>

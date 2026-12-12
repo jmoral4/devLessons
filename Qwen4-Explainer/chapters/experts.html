@@ -16,6 +16,23 @@
 <figcaption>The shared path has its own learned scalar gate. It runs on every token and sits outside the router’s probability budget.</figcaption>
 </figure>
 <div class="equation">y = Σᵢ∈S αᵢ Eᵢ(x) + σ(w · x) E<sub>shared</sub>(x)</div>
+<h3 id="fine-grained"><span class="badge novel">Qwen4 Design</span> Why 256 fine-grained experts + 1 shared expert?</h3>
+<p>Early sparse language models partitioned a wide feed-forward layer into a handful of large experts (for example, 8 experts with top-2 routing). Modern fine-grained MoE architectures instead split the same parameter budget into many narrower experts and activate more of them per token. In Qwen4-35B-A3B, each layer holds <strong>256 routed experts</strong> of intermediate width 512, activates <strong>8 per token</strong>, and runs <strong>1 always-on shared expert</strong> alongside them.</p>
+<div class="equation">Coarse MoE (8 choose 2): C(8, 2) = 28 expert subsets / layer<br>Qwen4 MoE (256 choose 8): C(256, 8) ≈ 4.10 × 10¹⁴ expert subsets / layer</div>
+<p>Two structural advantages drive this choice:</p>
+<ul>
+<li><strong>Combinatorial specialization:</strong> With 4.10 × 10¹⁴ possible subsets per layer, a token does not have to match one monolithic “math” or “syntax” expert. Instead, the router composes eight narrow micro-specialists whose outputs linearly combine for the current context.</li>
+<li><strong>Shared-expert isolation (knowledge orthogonality):</strong> Common syntactic, punctuation, and formatting transformations are needed by almost every token. Without a shared path, many of the 256 routed experts must duplicate that common knowledge inside their own weights. Isolating it inside one always-on expert—modulated by an independent learned scalar gate <code>σ(w · x)</code>—frees the 256 routed experts to stay specialized and orthogonal.</li>
+</ul>
+<table>
+<thead><tr><th>FFN architecture (d = 2,048)</th><th>Experts (active / total)</th><th>Width per expert</th><th>Effective active width</th><th>Subsets / layer</th><th>Active / stored MoE weights (40 L)</th></tr></thead>
+<tbody>
+<tr><td>Dense SwiGLU FFN</td><td>1 / 1</td><td>4,608</td><td>4,608 (2.25 d)</td><td>1</td><td>1.13B / 1.13B</td></tr>
+<tr><td>Coarse MoE (Mixtral-style)</td><td>2 / 8</td><td>2,304</td><td>4,608 (2.25 d)</td><td>28</td><td>1.13B / 4.53B</td></tr>
+<tr><td><strong>Qwen4 Fine-Grained MoE</strong></td><td><strong>8 + 1 / 256 + 1</strong></td><td><strong>512</strong></td><td><strong>4,608 (2.25 d)</strong></td><td><strong>4.10 × 10¹⁴</strong></td><td><strong>1.15B / 32.36B</strong></td></tr>
+</tbody>
+</table>
+<p class="math-note">Active and stored totals for Qwen4 include the 256-row router (0.52M/layer) and scalar shared gate (2,048/layer) across 40 layers. All three rows spend virtually identical FFN FLOPs per token.</p>
 <h2 id="routing-demo">Watch an expert cross the cutoff</h2>
 <p>For a smaller example, keep two of four experts. Vary logit A around 1, where A and C compete for second place. Watch how smoothly the probabilities change and how abruptly the selected outputs can change. This demo breaks ties alphabetically.</p>
 <figure id="moe-demo">
@@ -64,10 +81,70 @@
 </figure>
 <div class="equation">E(x) = W<sub>down</sub> [SiLU(W<sub>gate</sub> x) ⊙ (W<sub>up</sub> x)]<br>SiLU(z) = z / (1 + exp(−z))</div>
 <p>For one intermediate coordinate, a gate projection of −1 and an up projection of 3 give about −0.807. The sign can flip. The down projection can then combine that feature with all 511 others.</p>
+<div class="grid2">
+<div class="card">
+<h4><span class="badge">Foundation</span> Classic ReLU FFN</h4>
+<p>Original Transformers use two linear maps: <code>W<sub>down</sub> ReLU(W<sub>up</sub> x)</code> with width <code>d<sub>ff</sub> = 4d</code>, costing <code>2 × d × 4d = 8d²</code> weights per layer (33.55M at <em>d</em> = 2,048).</p>
+</div>
+<div class="card">
+<h4><span class="badge novel">Qwen4</span> SwiGLU × 9 active experts</h4>
+<p>SwiGLU adds a third matrix (<code>3 × d × d<sub>ff</sub></code>). Running 9 active experts of width 512 yields an effective intermediate width of <code>9 × 512 = 4,608 = 2.25d</code> (28.31M active weights/layer), matching dense FFN compute while holding <strong>32.36B</strong> total MoE weights (including routers and shared gates) across 40 layers.</p>
+</div>
+</div>
 <h2 id="expert-accounting">Count stored and active weights separately</h2>
 <p>Each expert has 3 × 2,048 × 512 = 3,145,728 weights. Across 40 layers, storing 257 per layer costs <strong>32.34 billion</strong> weights. Evaluating nine per layer uses <strong>1.13 billion</strong> expert weights per token. These totals cover the expert matrices alone. Routers, shared gates, token mixers, residual gates, embeddings and the output head have their own costs.</p>
 <p>For a batch, group token rows by selected expert, run each required matrix multiplication, then scatter the weighted outputs back to their original positions and sum. Different tokens may collectively touch every expert. On distributed hardware, sending rows to the device holding each expert and returning results can dominate the arithmetic.</p>
-<details><summary>How can training discourage overloaded experts?</summary>
-<p>Let fᵢ count assignments to expert i divided by the number of valid token-layer rows. Let p̄ᵢ be its average pre-selection probability. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2196-L2256">reference auxiliary loss</a> computes 256 Σᵢ fᵢ p̄ᵢ. Since every token chooses eight experts, Σ fᵢ = 8. Uniform probabilities give 8, and concentrating probability on frequently selected experts raises the penalty. The hard counts are discrete, but gradients can flow through the probabilities.</p>
-<p>With router logits requested and labels supplied, the implementation can add this term with coefficient 0.001. That code path does not establish the complete training recipe. The <a href="https://arxiv.org/abs/2101.03961">Switch Transformers paper</a> develops the related top-one case and its communication tradeoffs.</p>
+<h2 id="moe-systems">Executing MoE on GPUs: grouped GEMMs &amp; expert parallelism</h2>
+<p>A naive loop over 256 experts launches hundreds of tiny matrix multiplications and starves GPU tensor cores. High-throughput serving and training engines therefore restructure MoE execution into five stages: <strong>route</strong> each token to its top-8 expert IDs, <strong>permute</strong> (sort) token hidden states into contiguous buckets by expert ID, run an <strong>All-to-All dispatch</strong> across GPUs under <em>Expert Parallelism (EP)</em> so each device holds only a shard of the 256 experts, launch a single fused <strong>Grouped GEMM</strong> kernel over all local expert buckets, and finally <strong>All-to-All combine</strong>, unpermute, and accumulate <code>Σᵢ∈S αᵢ Eᵢ(x)</code>.</p>
+<figure>
+<svg viewBox="0 0 600 228" role="img" aria-label="Five-stage MoE GPU pipeline: input tokens pass through router top-8 selection, permute and All-to-All dispatch across GPUs, batched Grouped GEMM per local expert, and All-to-All unpermute with weighted sum, while the always-on shared expert runs locally in parallel.">
+<defs><marker id="exp-ep-arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+<text x="300" y="22" text-anchor="middle" font-size="13" font-weight="bold" fill="#172d33">Batch of B tokens → Expert Parallelism (EP) &amp; Grouped GEMM</text>
+<g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#exp-ep-arr)">
+<path d="M90 85H103"/><path d="M192 85H205"/><path d="M332 85H345"/><path d="M460 85H473"/>
+<path d="M49 128V176H113" stroke="#e77250" stroke-dasharray="5 3"/><path d="M485 176H533V130" stroke="#e77250" stroke-dasharray="5 3"/>
+</g>
+<rect x="8" y="42" width="82" height="86" rx="7" fill="#f3faf8" stroke="#087c73"/>
+<rect x="104" y="42" width="88" height="86" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+<rect x="206" y="42" width="126" height="86" rx="7" fill="#fff1de" stroke="#e77250"/>
+<rect x="346" y="42" width="114" height="86" rx="7" fill="#172d33"/>
+<rect x="474" y="42" width="118" height="86" rx="7" fill="#d6f3ea" stroke="#087c73"/>
+<rect x="115" y="154" width="370" height="44" rx="7" fill="#fff1de" stroke="#e77250"/>
+<g text-anchor="middle" fill="#172d33">
+<text x="49" y="66" font-size="13" font-weight="bold">Tokens</text>
+<text x="49" y="86" font-size="12">B × 2,048</text>
+<text x="49" y="106" font-size="11" fill="#506769">input rows</text>
+<text x="148" y="66" font-size="13" font-weight="bold">Router</text>
+<text x="148" y="86" font-size="12">Top-8 IDs</text>
+<text x="148" y="106" font-size="11" fill="#506769">+ weights α</text>
+<text x="269" y="64" font-size="13" font-weight="bold">Permute +</text>
+<text x="269" y="82" font-size="13" font-weight="bold">All-to-All</text>
+<text x="269" y="102" font-size="11" fill="#506769">sort by expert ID</text>
+<text x="269" y="118" font-size="11" fill="#506769">send to owner GPU</text>
+<text x="403" y="64" font-size="13" font-weight="bold" fill="white">Grouped</text>
+<text x="403" y="82" font-size="13" font-weight="bold" fill="white">GEMM</text>
+<text x="403" y="102" font-size="11" fill="#9be0cc">SwiGLU Eᵢ(x)</text>
+<text x="403" y="118" font-size="11" fill="#9be0cc">local GPU experts</text>
+<text x="533" y="64" font-size="13" font-weight="bold">All-to-All +</text>
+<text x="533" y="82" font-size="13" font-weight="bold">Combine</text>
+<text x="533" y="102" font-size="11" fill="#506769">unpermute rows</text>
+<text x="533" y="118" font-size="11" fill="#506769">Σ αᵢ Eᵢ(x)</text>
+<text x="300" y="173" font-size="12.5" font-weight="bold">Shared Expert Path (replicated on every GPU)</text>
+<text x="300" y="190" font-size="11" fill="#506769">+ σ(w · x) E_shared(x) · zero All-to-All traffic</text>
+<text x="300" y="216" font-size="11.5" fill="#506769">Replicating the single shared expert lets local compute overlap with inter-GPU dispatch.</text>
+</g>
+</svg>
+<figcaption>Logical GPU execution of one Qwen4 MoE layer under Expert Parallelism. During single-token decode (B = 1), each activated expert sees only one row, making the step strictly memory-bandwidth bound.</figcaption>
+</figure>
+<p>Notice a critical systems consequence of 256-way sparsity: for a batch of <em>B</em> tokens, each token picks 8 routed experts, so the <em>average</em> expert receives only <code>8B / 256 = B / 32</code> rows. At small batch sizes (e.g., <em>B</em> = 16), most touched experts still perform matrix-vector products rather than compute-dense matrix-matrix products. Replicating the single shared expert across GPUs lets its local computation overlap with the All-to-All network exchange.</p>
+<h3 id="routing-collapse">Routing collapse &amp; load-balancing mechanisms</h3>
+<p>Training a sparse router faces an unstable positive-feedback loop called <strong>routing collapse</strong>: if a small subset of experts happens to start with slightly better predictions, the router assigns them more tokens, so they receive more gradient updates, improve faster, and capture even more traffic—leaving most of the 256 experts undertrained while creating severe GPU stragglers under Expert Parallelism.</p>
+<ul>
+<li><strong>Auxiliary load-balancing loss (Switch loss):</strong> Penalizes correlation between how often expert <em>i</em> is selected (<em>fᵢ</em>) and its average router probability (<em>p̄ᵢ</em>). Raising the penalty coefficient improves hardware balance, but pushing it too high interferes with task gradients and degrades language-modeling perplexity.</li>
+<li><strong>Router z-loss:</strong> Adds a small penalty on <code>(log Σⱼ exp(zⱼ))²</code> to keep router logits from drifting to huge magnitudes where float16/BF16 exponentials lose precision or saturate softmax gradients.</li>
+<li><strong>Auxiliary-loss-free bias balancing:</strong> Modern ultra-sparse MoEs often decouple load balancing from the task loss by adding a per-expert dynamic bias <code>bᵢ</code> solely to the top-<em>k</em> selection ranking (not to the normalized weights <code>αᵢ</code>), nudging <code>bᵢ</code> down on overloaded experts and up on underloaded ones without injecting conflicting gradients into the router weights.</li>
+</ul>
+<details><summary>Exact reference auxiliary loss in Qwen4’s Transformers code</summary>
+<p>Let fᵢ count assignments to expert i divided by the number of valid token-layer rows. Let p̄ᵢ be its average pre-selection probability. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py#L2196-L2256">reference auxiliary loss</a> computes <code>256 Σᵢ fᵢ p̄ᵢ</code>. Since every token chooses eight experts, <code>Σ fᵢ = 8</code>. Uniform probabilities give 8, and concentrating probability on frequently selected experts raises the penalty. The hard counts are discrete, but gradients can flow through the probabilities.</p>
+<p>With router logits requested and labels supplied, the implementation can add this term with coefficient <code>0.001</code>. That code path does not establish the complete training recipe (for example, whether bias balancing or z-loss was used during pretraining). The <a href="https://arxiv.org/abs/2101.03961">Switch Transformers paper</a> develops the related top-one case and its communication tradeoffs.</p>
 </details>

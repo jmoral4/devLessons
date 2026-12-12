@@ -16,8 +16,81 @@
 </g></svg>
 <figcaption>Zoom into a crop. Dark green highlights one temporal patch. Orange tracks a 2 × 2 neighborhood into its merged row. Each patch can gather information from outside the crop before merging.</figcaption>
 </figure>
+
+<h3 id="navit">Dynamic resolution &amp; packed sequence attention</h3>
+<p>Classical vision encoders warp or center-crop every image to a fixed square (such as 224 × 224 or 336 × 336). That distortion breaks aspect ratios on wide screenshots, tall PDF pages, financial tables, and dense charts, rendering small text unreadable. Qwen4 instead uses native dynamic resolution: each image’s height and width <code>(H, W)</code> are rounded to multiples of <code>32 = 16 × 2</code> (patch size 16 times spatial merge factor 2) while clamping total pixel area inside <code>[65,536, 16,777,216]</code>. Native aspect ratio is preserved, and high-resolution documents automatically receive more patch tokens.</p>
+<p>Because images in a batch and temporal slices in a video can have different patch counts, padding them into a rectangular <code>[B, max_patches, 1152]</code> tensor would waste compute on empty slots. Instead, Qwen4 flattens all images and temporal slices into one contiguous ragged sequence and passes cumulative offsets <code>cu_seqlens</code> to the vision attention kernel. Self-attention becomes strictly <strong>block-diagonal</strong>: patches attend bidirectionally to every patch in their own image or temporal slice, with zero leakage across boundaries.</p>
+<figure>
+<svg viewBox="0 0 600 205" role="img" aria-label="Three visual segments—Image 1 with 16 patches, Video Slice 1 with 8 patches, and Video Slice 2 with 8 patches—packed into one contiguous 32-patch sequence with cumulative lengths cu_seqlens [0, 16, 24, 32] and a strictly block-diagonal attention mask.">
+ <g font-family="system-ui,Segoe UI,sans-serif" fill="#172d33">
+  <!-- Left panel: Packed ragged sequence -->
+  <text x="12" y="22" font-size="12.5" font-weight="700">Packed Ragged Sequence (zero padding)</text>
+  <!-- Segment 1: Image 1 (16 patches) -->
+  <rect x="12" y="40" width="150" height="38" rx="4" fill="#d6f3ea" stroke="#087c73" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="87" y="56" font-size="11" font-weight="700">Image 1</text>
+   <text x="87" y="71" font-size="10" fill="#506769">16 patches (4×4)</text>
+  </g>
+  <!-- Segment 2: Video Slice 1 (8 patches) -->
+  <rect x="166" y="40" width="80" height="38" rx="4" fill="#fff1de" stroke="#e77250" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="206" y="56" font-size="11" font-weight="700">Vid S1</text>
+   <text x="206" y="71" font-size="10" fill="#506769">8 patches</text>
+  </g>
+  <!-- Segment 3: Video Slice 2 (8 patches) -->
+  <rect x="250" y="40" width="80" height="38" rx="4" fill="#ffc7ac" fill-opacity="0.55" stroke="#e77250" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="290" y="56" font-size="11" font-weight="700">Vid S2</text>
+   <text x="290" y="71" font-size="10" fill="#506769">8 patches</text>
+  </g>
+  <!-- cu_seqlens ticks -->
+  <path d="M12 82V90M164 82V90M248 82V90M330 82V90M12 86H330" fill="none" stroke="#087c73" stroke-width="1.2"/>
+  <g font-family="Consolas,monospace" font-size="10.5" fill="#172d33">
+   <text x="12" y="104" text-anchor="start">0</text>
+   <text x="164" y="104" text-anchor="middle">16</text>
+   <text x="248" y="104" text-anchor="middle">24</text>
+   <text x="330" y="104" text-anchor="end">32</text>
+   <text x="12" y="124" fill="#087c73" font-weight="700">cu_seqlens = [0, 16, 24, 32]</text>
+  </g>
+  <!-- Note box -->
+  <rect x="12" y="138" width="318" height="56" rx="6" fill="#f8fbfa" stroke="#dbe5e3" stroke-width="1.2"/>
+  <text x="22" y="156" font-size="10.5" font-weight="600">Each diagonal block is full bidirectional attention.</text>
+  <text x="22" y="172" font-size="10.2" fill="#506769">White off-diagonal entries are masked (−∞):</text>
+  <text x="22" y="187" font-size="10.2" fill="#506769">no cross-image or cross-slice information leaks.</text>
+
+  <!-- Right panel: 32x32 Block-Diagonal Visibility Matrix -->
+  <text x="494" y="22" font-size="12" font-weight="700" text-anchor="middle">Block-Diagonal Mask (Q × K)</text>
+  <!-- Row labels -->
+  <g font-size="10" fill="#506769" text-anchor="end">
+   <text x="408" y="77">Img 1</text>
+   <text x="408" y="137">Vid S1</text>
+   <text x="408" y="177">Vid S2</text>
+  </g>
+  <!-- Matrix container -->
+  <rect x="414" y="34" width="160" height="160" fill="#ffffff" stroke="#cededb" stroke-width="1.5"/>
+  <path d="M494 34V194M534 34V194M414 114H574M414 154H574" fill="none" stroke="#dbe5e3" stroke-dasharray="3 2"/>
+  <!-- Diagonal block 1 (16x16) -->
+  <rect x="414" y="34" width="80" height="80" fill="#9be0cc" stroke="#087c73" stroke-width="1.3"/>
+  <text x="454" y="78" font-size="11" font-weight="700" text-anchor="middle">16 × 16</text>
+  <!-- Diagonal block 2 (8x8) -->
+  <rect x="494" y="114" width="40" height="40" fill="#fff1de" stroke="#e77250" stroke-width="1.3"/>
+  <text x="514" y="138" font-size="10.5" font-weight="700" text-anchor="middle">8 × 8</text>
+  <!-- Diagonal block 3 (8x8) -->
+  <rect x="534" y="154" width="40" height="40" fill="#ffc7ac" stroke="#e77250" stroke-width="1.3"/>
+  <text x="554" y="178" font-size="10.5" font-weight="700" text-anchor="middle">8 × 8</text>
+  <!-- Off-diagonal masked markers -->
+  <g font-family="Consolas,monospace" font-size="12" fill="#94a8aa" text-anchor="middle">
+   <text x="534" y="78">−∞</text>
+   <text x="454" y="158">−∞</text>
+  </g>
+ </g>
+</svg>
+<figcaption>Variable-length packing inside the ViT encoder. Attention runs in one fused kernel call over the 32 concatenated patches while <code>cu_seqlens</code> isolates each image and temporal slice along the block diagonal.</figcaption>
+</figure>
 <h2 id="vision-block">Inside each of 27 vision blocks</h2>
 <p>First add an absolute position vector to every projected patch. The checkpoint learns 2,304 vectors on a 48 × 48 lattice. Bilinear interpolation resizes this lattice to the patch grid, aligning corners and blending four neighbors for interior points. This gives a patch a sense of where it sits in the whole image.</p>
+<div class="equation">u = r · 47 / (H<sub>p</sub> − 1), &nbsp; v = c · 47 / (W<sub>p</sub> − 1), &nbsp; i = ⌊u⌋, &nbsp; j = ⌊v⌋, &nbsp; α = u − i, &nbsp; β = v − j<br>P(r,c) = (1 − α)(1 − β) L[i,j] + (1 − α)β L[i,j+1] + α(1 − β) L[i+1,j] + αβ L[i+1,j+1]</div>
+<p class="math-note">Corners map exactly (<code>0 → 0</code>, <code>H<sub>p</sub> − 1 → 47</code>); if a dimension has size 1, its coordinate is clamped to 0.</p>
 <figure>
 <svg viewBox="0 0 600 235" role="img" aria-label="Two sequential residual additions, one around vision attention and one around the feed-forward network">
 <g fill="#172d33" font-family="system-ui" font-size="15" text-anchor="middle">
@@ -37,8 +110,91 @@
 <p>Position enters again. In each head, axial rotary embedding rotates 18 coordinate pairs using patch height and 18 using width. For a rotation R, the identity R(a)ᵀR(b) = R(b − a) makes the dot product sensitive to relative displacement along each axis.</p>
 <div class="equation">A = softmax<sub>row</sub>(Q′K′ᵀ / √72) &nbsp; · &nbsp; head = AV</div>
 <p>The square-root divisor controls score variance as the dimension grows. Softmax converts each row into positive weights summing to one. Each patch can read every patch in its temporal slice, including patches later in raster order. Packed slices have separate attention boundaries. Concatenate the heads, project back to 1,152 and add the input. The second branch transforms channels independently at each position using the tanh approximation to GELU, a smooth gate approximating xΦ(x), where Φ is the normal CDF.</p>
+<p><strong>Why use both 2D absolute embeddings and 2D axial RoPE?</strong> They supply complementary geometric invariants. The interpolated 48 × 48 lattice injected before Block 1 encodes <em>normalized global canvas coordinates</em> <code>(r / H<sub>p</sub>, c / W<sub>p</sub>)</code>, helping the encoder recognize page headers, margins, and image centers across arbitrary resolutions. By contrast, 2D axial RoPE—18 height pairs plus 18 width pairs totaling all 72 coordinates per head—re-injects <em>translation-equivariant relative offsets</em> <code>(Δr, Δc)</code> directly into every block’s <code>Q′K′ᵀ</code> inner product so spatial precision never washes out across 27 residual layers.</p>
+<div class="wide">
+<table>
+<thead><tr><th>Vision encoder component</th><th>Exact shape / formula</th><th>Parameters</th><th>Compute scaling (<code>N<sub>p</sub></code> patches)</th></tr></thead>
+<tbody>
+<tr><td><strong>Conv3D patch embed</strong></td><td><code>3 × 2 × 16 × 16 → 1,152</code> (+ bias)</td><td><code>1.77M</code> (1,770,624)</td><td><code>O(N<sub>p</sub> · 1,536 · 1,152)</code></td></tr>
+<tr><td><strong>2D positional lattice</strong></td><td><code>48 × 48 × 1,152</code> bilinear table</td><td><code>2.65M</code> (2,654,208)</td><td><code>O(N<sub>p</sub> · 1,152)</code> gather</td></tr>
+<tr><td><strong>27 × ViT blocks</strong></td><td>16×72 attn + <code>1,152 ↔ 4,304</code> MLP (~15.24M/block)</td><td><code>411.47M</code> (411,466,608)</td><td><code>27 × [O(N<sub>p</sub>² · 1,152) + O(N<sub>p</sub> · 1,152 · 4,304)]</code></td></tr>
+<tr><td><strong>2×2 Spatial Merger</strong></td><td>LN + <code>4,608 → 4,608 → 2,048</code></td><td><code>30.68M</code> (30,679,808)</td><td><code>O((N<sub>p</sub>/4) · 4,608 · 6,656)</code></td></tr>
+<tr><td><strong>Total vision tower</strong></td><td>Active during prefill only; idle in text decode</td><td><strong><code>446.57M</code> (~0.45B)</strong></td><td>Quadratic in single-slice <code>N<sub>p</sub></code></td></tr>
+</tbody>
+</table>
+</div>
 <h2 id="merge">Four neighbors become one row</h2>
 <p>The merger normalizes each patch, concatenates four neighbors in spatial order and applies a 4,608 → 4,608 affine transform, GELU and a 4,608 → 2,048 projection. The checkpoint’s DeepStack index list is empty. The decoder receives the final merged features without additional intermediate visual injections.</p>
+<figure>
+<svg viewBox="0 0 600 175" role="img" aria-label="Unfolded 2 by 2 spatial merger: four 1152-dimensional patch vectors pass through LayerNorm and concatenation to 4608 dimensions, then Linear 4608 to 4608, GELU, and Linear 4608 to 2048 to emit one decoder row.">
+ <defs>
+  <marker id="vis-merge-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#087c73"/></marker>
+ </defs>
+ <g font-family="system-ui,Segoe UI,sans-serif" fill="#172d33">
+  <!-- Stage 1: 2x2 Patch Group -->
+  <text x="59" y="20" font-size="11.5" font-weight="700" text-anchor="middle">2×2 Patch Group</text>
+  <g fill="#d6f3ea" stroke="#087c73" stroke-width="1.3">
+   <rect x="14" y="32" width="42" height="42" rx="5"/>
+   <rect x="62" y="32" width="42" height="42" rx="5"/>
+   <rect x="14" y="80" width="42" height="42" rx="5"/>
+   <rect x="62" y="80" width="42" height="42" rx="5"/>
+  </g>
+  <g font-family="Consolas,monospace" font-size="11.5" font-weight="700" text-anchor="middle">
+   <text x="35" y="57">p₀₀</text><text x="83" y="57">p₀₁</text>
+   <text x="35" y="105">p₁₀</text><text x="83" y="105">p₁₁</text>
+  </g>
+  <text x="59" y="142" font-size="10" fill="#506769" text-anchor="middle">4 × 1,152-d</text>
+  <text x="59" y="157" font-size="10" fill="#506769" text-anchor="middle">(Block 27 out)</text>
+  <path d="M108 77H125" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-merge-arr)"/>
+
+  <!-- Stage 2: LayerNorm + Concat -->
+  <rect x="128" y="34" width="86" height="86" rx="7" fill="#f8fbfa" stroke="#087c73" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="171" y="58" font-size="11" font-weight="700">LayerNorm</text>
+   <text x="171" y="73" font-size="9.8" fill="#506769">per patch</text>
+   <text x="171" y="92" font-size="11" font-weight="700" fill="#087c73">+ Concat</text>
+   <text x="171" y="108" font-size="10" font-family="Consolas,monospace">→ 4,608-d</text>
+  </g>
+  <path d="M214 77H231" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-merge-arr)"/>
+
+  <!-- Stage 3: Linear FC1 -->
+  <rect x="234" y="38" width="98" height="78" rx="7" fill="#fff1de" stroke="#e77250" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="283" y="62" font-size="11.5" font-weight="700">Linear FC1</text>
+   <text x="283" y="81" font-size="10.2" font-family="Consolas,monospace">4,608 → 4,608</text>
+   <text x="283" y="99" font-size="9.8" fill="#506769">21.24M params</text>
+  </g>
+  <path d="M332 77H349" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-merge-arr)"/>
+
+  <!-- Stage 4: GELU -->
+  <rect x="352" y="52" width="52" height="50" rx="7" fill="#ffc7ac" fill-opacity="0.55" stroke="#e77250" stroke-width="1.3"/>
+  <text x="378" y="81" font-size="11.5" font-weight="700" text-anchor="middle">GELU</text>
+  <path d="M404 77H421" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-merge-arr)"/>
+
+  <!-- Stage 5: Linear FC2 -->
+  <rect x="424" y="38" width="96" height="78" rx="7" fill="#fff1de" stroke="#e77250" stroke-width="1.3"/>
+  <g text-anchor="middle">
+   <text x="472" y="62" font-size="11.5" font-weight="700">Linear FC2</text>
+   <text x="472" y="81" font-size="10.2" font-family="Consolas,monospace">4,608 → 2,048</text>
+   <text x="472" y="99" font-size="9.8" fill="#506769">9.44M params</text>
+  </g>
+  <path d="M520 77H535" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-merge-arr)"/>
+
+  <!-- Stage 6: 1 Decoder Row -->
+  <rect x="538" y="34" width="52" height="86" rx="7" fill="#087c73"/>
+  <g text-anchor="middle">
+   <text x="564" y="72" font-size="11" font-weight="700" fill="#ffffff">1 row</text>
+   <text x="564" y="90" font-size="10.5" font-family="Consolas,monospace" fill="#d6f3ea">2,048</text>
+  </g>
+
+  <!-- Summary banner -->
+  <rect x="128" y="138" width="462" height="26" rx="5" fill="#edf8f4" stroke="#cededb" stroke-width="1.1"/>
+  <text x="359" y="155" font-size="10.5" font-weight="600" text-anchor="middle">4× sequence compression: 4 ViT patches → 1 decoder slot (16× less quadratic work)</text>
+ </g>
+</svg>
+<figcaption>Unfolded 2 × 2 spatial merger. Fine 16 × 16 patches preserve crisp typography and local edges inside the 0.45B ViT, while collapsing every 2 × 2 group before the 35B decoder cuts visual KV cache footprint by 4× and quadratic prefill pairs by 16×.</figcaption>
+</figure>
+<p><strong>Why compress after the ViT instead of using 32 × 32 patches from the start?</strong> Running the smaller 0.45B ViT at fine 16 × 16 patch granularity preserves sharp edges, thin chart lines, and dense OCR characters while all 27 self-attention blocks mix context across the full slice. Deferring the 4× token reduction to the boundary before the 35B decoder shrinks downstream sequence length by 4×—saving 4× visual KV cache memory and 4× MoE/GDN prefill work—without throwing away fine-grained spatial semantics.</p>
 <aside>
 <strong>Calculate the visual sequence length</strong>
 <p>Use post-resize dimensions. Counts exclude timestamps and control tokens.</p>
@@ -69,3 +225,79 @@
 <tr><td>Lower left → right</td><td>5, 5</td><td>6, 6</td><td>5, 6</td></tr>
 <tr><td>Next text marker</td><td>7</td><td>7</td><td>7</td></tr></tbody></table>
 <p>Four rows advance the coordinate by only two. The <a href="https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen4/modeling_qwen4.py">model implementation</a> stores the difference between the next coordinate and the physical sequence length for later decoding. In this example the offset is −2 if the preceding five positions were ordinary text. Causality still follows sequence order.</p>
+<figure>
+<svg viewBox="0 0 600 215" role="img" aria-label="3D M-RoPE coordinate geometry showing 1D text positions climbing diagonally from (0,0,0) to (4,4,4), branching into a 2 by 2 visual grid at T equals 5 with H and W in {5, 6}, and resuming 1D text at (7,7,7) with rope_deltas equal to minus 2.">
+ <defs>
+  <marker id="vis-mrope-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#087c73"/></marker>
+  <marker id="vis-mrope-arr-coral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 1.5L9 5L0 8.5Z" fill="#e77250"/></marker>
+ </defs>
+ <g font-family="system-ui,Segoe UI,sans-serif" fill="#172d33">
+  <!-- Left panel: 3D trajectory -->
+  <text x="14" y="20" font-size="12" font-weight="700">3D M-RoPE Trajectory (T, H, W)</text>
+  <!-- Diagonal line for text 0..4 -->
+  <line x1="36" y1="166" x2="116" y2="118" stroke="#087c73" stroke-width="2"/>
+  <circle cx="36" cy="166" r="4.5" fill="#087c73"/>
+  <circle cx="56" cy="154" r="4" fill="#087c73"/>
+  <circle cx="76" cy="142" r="4" fill="#087c73"/>
+  <circle cx="96" cy="130" r="4" fill="#087c73"/>
+  <circle cx="116" cy="118" r="4.5" fill="#087c73"/>
+  <text x="56" y="122" font-size="10" font-weight="600" fill="#087c73" text-anchor="middle">Text 0..4</text>
+  <g font-family="Consolas,monospace" font-size="9.5" text-anchor="middle">
+   <text x="36" y="182">(0,0,0)</text>
+   <text x="114" y="136">(4,4,4)</text>
+  </g>
+  <!-- Arrow from (4,4,4) into Visual Grid -->
+  <path d="M122 115L151 98" fill="none" stroke="#e77250" stroke-width="1.6" marker-end="url(#vis-mrope-arr-coral)"/>
+
+  <!-- 2x2 Visual Spatial Grid at T = 5 -->
+  <text x="210" y="60" font-size="10.5" font-weight="700" fill="#a8481d" text-anchor="middle">Visual Grid · T = 5</text>
+  <rect x="154" y="68" width="112" height="92" rx="6" fill="#fff1de" stroke="#e77250" stroke-width="1.4"/>
+  <!-- Internal H and W axes -->
+  <path d="M188 92H230" fill="none" stroke="#e77250" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <path d="M182 98V126" fill="none" stroke="#e77250" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <path d="M238 98V126" fill="none" stroke="#e77250" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <path d="M188 134H230" fill="none" stroke="#e77250" stroke-width="1.2" stroke-dasharray="3 2"/>
+  <circle cx="182" cy="92" r="4.5" fill="#e77250"/>
+  <circle cx="238" cy="92" r="4.5" fill="#e77250"/>
+  <circle cx="182" cy="134" r="4.5" fill="#e77250"/>
+  <circle cx="238" cy="134" r="4.5" fill="#e77250"/>
+  <g font-family="Consolas,monospace" font-size="9.5" text-anchor="middle">
+   <text x="182" y="108">(5,5,5)</text>
+   <text x="238" y="108">(5,5,6)</text>
+   <text x="182" y="150">(5,6,5)</text>
+   <text x="238" y="150">(5,6,6)</text>
+  </g>
+  <text x="210" y="83" font-size="9" fill="#a8481d" text-anchor="middle">W +1 →</text>
+  <text x="210" y="123" font-size="9" fill="#a8481d" text-anchor="middle">H +1 ↓</text>
+
+  <!-- Arrow from Visual Grid to resumed text (7,7,7) -->
+  <path d="M266 86L290 64" fill="none" stroke="#087c73" stroke-width="1.6" marker-end="url(#vis-mrope-arr)"/>
+  <line x1="296" y1="58" x2="316" y2="46" stroke="#087c73" stroke-width="2"/>
+  <circle cx="296" cy="58" r="4.5" fill="#087c73"/>
+  <circle cx="316" cy="46" r="4.5" fill="#087c73"/>
+  <g font-family="Consolas,monospace" font-size="9.5" text-anchor="middle">
+   <text x="298" y="76">(7,7,7)</text>
+   <text x="316" y="36">(8,8,8)</text>
+  </g>
+  <text x="14" y="200" font-size="10" fill="#506769">1D text advances diagonally: Δ(T,H,W) = (+1,+1,+1)</text>
+
+  <!-- Right panel: Physical index vs coordinate card -->
+  <rect x="358" y="24" width="230" height="178" rx="8" fill="#f8fbfa" stroke="#cededb" stroke-width="1.2"/>
+  <text x="473" y="44" font-size="11.5" font-weight="700" text-anchor="middle">Physical Index vs. M-RoPE</text>
+  <g font-family="Consolas,monospace" font-size="10">
+   <text x="368" y="64" fill="#506769" font-weight="700">Pos</text>
+   <text x="416" y="64" fill="#506769" font-weight="700">Span</text>
+   <text x="520" y="64" fill="#506769" font-weight="700" text-anchor="middle">(T, H, W)</text>
+   <line x1="368" y1="70" x2="578" y2="70" stroke="#dbe5e3" stroke-width="1"/>
+   <text x="368" y="86">0..4</text><text x="416" y="86" fill="#087c73">Text</text><text x="520" y="86" text-anchor="middle">(0,0,0)..(4,4,4)</text>
+   <text x="368" y="103">5, 6</text><text x="416" y="103" fill="#a8481d">Img r0</text><text x="520" y="103" text-anchor="middle">(5,5,5), (5,5,6)</text>
+   <text x="368" y="120">7, 8</text><text x="416" y="120" fill="#a8481d">Img r1</text><text x="520" y="120" text-anchor="middle">(5,6,5), (5,6,6)</text>
+   <text x="368" y="137">9</text><text x="416" y="137" fill="#087c73">Text</text><text x="520" y="137" text-anchor="middle">(7, 7, 7)</text>
+  </g>
+  <rect x="368" y="150" width="210" height="42" rx="6" fill="#d6f3ea" stroke="#087c73" stroke-width="1.2"/>
+  <text x="473" y="167" font-family="Consolas,monospace" font-size="10.5" font-weight="700" fill="#046e62" text-anchor="middle">rope_deltas = 7 − 9 = −2</text>
+  <text x="473" y="183" font-size="9.8" text-anchor="middle">Subsequent decode pos p uses p − 2</text>
+ </g>
+</svg>
+<figcaption>3D M-RoPE geometry across a text–image–text sequence. Four merged visual rows occupy only two steps along H and W (and one along T), so text resumes at <code>max(T, H, W) + 1 = 7</code> while physical sequence length is <code>9</code>, yielding <code>rope_deltas = −2</code> for autoregressive decoding.</figcaption>
+</figure>

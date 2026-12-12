@@ -35,6 +35,20 @@ el('draw').onclick=()=>{let r=Math.random();el('choice').value='→ '+names[dist
 }
 </script>
 <p>Greedy decoding chooses the maximum directly. With T = 1 and no pruning, the first candidate has about 64.4% probability. At p = 0.85 the first two together clear the threshold and “Jun” rises to 73.1%. Once an ID is chosen, append it, update the decoder state and score the next piece. The probability of a sequence is the product of those conditional probabilities.</p>
+<h3>Decoding strategies taxonomy</h3>
+<p>Every decoding policy transforms the same model distribution <em>p</em>(· | <em>x</em><sub>≤t</sub>) before choosing a next token. Different tasks trade off determinism, diversity, and structural validity:</p>
+<table>
+<thead><tr><th>Strategy</th><th>Selection rule</th><th>Strengths &amp; trade-offs</th></tr></thead>
+<tbody>
+<tr><td><strong>Greedy</strong></td><td><code>argmax<sub>j</sub> z<sub>j</sub></code> (limit <em>T</em> → 0)</td><td>Deterministic and fast; can get trapped in repetitive loops and misses higher-probability multi-token continuations.</td></tr>
+<tr><td><strong>Ancestral + Temp</strong></td><td>Sample from <code>softmax(z / T)</code></td><td>Preserves full support; <em>T</em> &lt; 1 sharpens modes, <em>T</em> &gt; 1 flattens tails, risking low-probability nonsense tokens.</td></tr>
+<tr><td><strong>Top-k</strong></td><td>Keep fixed <em>k</em> highest logits, renormalize</td><td>Simple hard cutoff; too narrow when the model is genuinely uncertain and too wide when one token dominates.</td></tr>
+<tr><td><strong>Top-p (Nucleus)</strong></td><td>Smallest prefix with cumulative mass ≥ <em>p</em></td><td>Adapts candidate count to entropy; standard default for open-ended chat and reasoning traces.</td></tr>
+<tr><td><strong>Min-P</strong></td><td>Keep tokens with <code>p<sub>j</sub> ≥ p<sub>min</sub> · max<sub>i</sub> p<sub>i</sub></code></td><td>Scales the cutoff relative to the top token’s confidence; widely used in long-chain reasoning models to avoid tail drift at high <em>T</em>.</td></tr>
+<tr><td><strong>Beam Search</strong></td><td>Track top-<em>B</em> partial sequences by log-prob</td><td>Finds high-likelihood translations or summaries; multiplies KV/state memory by <em>B</em> and often produces bland, generic prose.</td></tr>
+<tr><td><strong>Constrained / Grammar</strong></td><td>Mask logits violating a DFA / JSON schema to −∞</td><td>Guarantees syntactically valid JSON tool calls and structured outputs without retraining, with small CPU mask overhead per step.</td></tr>
+</tbody>
+</table>
 <h2 id="learn">Train many predictions in parallel</h2>
 <p>Training supplies the true prefix at every position, a technique called teacher forcing. Shift the labels one place to the left. Masking future keys and running the recurrence forward ensure that the target cannot leak into its own prediction.</p>
 <figure><svg viewBox="0 0 600 165" role="img" aria-label="Each input predicts the token immediately to its right under a causal mask">
@@ -44,6 +58,94 @@ el('draw').onclick=()=>{let r=Math.random();el('choice').value='→ '+names[dist
 <div class="equation">L = −(1/N) Σₜ log pθ(xₜ₊₁ | x₀ … xₜ)<br>∂Lₜ / ∂zⱼ = pⱼ − 𝟙[j = target]</div>
 <p>Here N counts supervised positions and Lₜ is one unaveraged loss. If “Map” is the correct ID and receives 0.237, the loss is about 1.44 nats. Its logit gradient is −0.763. Gradient descent raises that score and lowers the competitors. Backpropagation sends Uᵀ(p − one_hot) into the preceding computation, using column-vector notation. Mini-batch gradients accumulate before an optimizer updates the weights.</p>
 <p>Discrete selections matter. For a fixed top-k set, gradients pass through selected expert outputs and differentiable gates. An unselected expert receives no direct task gradient for that token. The hard ranking itself has no useful ordinary derivative. A separate balancing or indexer objective can supply other signals. A configuration field alone cannot establish the training schedule.</p>
+<h3 id="info-theory"><span class="badge">Foundation</span> Information theory: cross-entropy, KL divergence &amp; perplexity</h3>
+<p>Minimizing negative log-likelihood over a corpus drawn from the true language distribution <em>p</em><sub>data</sub> is mathematically identical to minimizing the Kullback–Leibler divergence between data and model:</p>
+<div class="equation">𝔼<sub>x~p<sub>data</sub></sub>[−log p<sub>θ</sub>(x)] = H(p<sub>data</sub>) + D<sub>KL</sub>(p<sub>data</sub> ‖ p<sub>θ</sub>)<br>PPL = exp(L) &nbsp; · &nbsp; BPB = L / (ln 2 · bytes_per_token)</div>
+<p>Because the intrinsic Shannon entropy <code>H(p<sub>data</sub>)</code> does not depend on θ, driving cross-entropy down directly tightens <code>D<sub>KL</sub>(p<sub>data</sub> ‖ p<sub>θ</sub>)</code>. Exponentiating the nat loss yields <strong>perplexity</strong> (<code>PPL = exp(L)</code>), the effective branching factor—if <em>L</em> = 1.61 nats, the model is as uncertain per step as a uniform choice among <code>e<sup>1.61</sup> ≈ 5.0</code> tokens.</p>
+<aside><strong>Why raw perplexity cannot compare across tokenizers.</strong> A larger vocabulary like Qwen4’s 248,320-token BPE packs more bytes into each token than a 32,000-token vocabulary. Fewer, harder predictions raise per-token cross-entropy even when the model assigns a <em>higher</em> probability to the exact same UTF-8 byte sequence. Cross-model evaluations therefore normalize to <strong>bits-per-byte (BPB)</strong>, dividing total bits by UTF-8 byte length.</aside>
+<h3 id="backprop-optim"><span class="badge">Foundation</span> Training loop: mixed precision, AdamW &amp; memory anatomy</h3>
+<p>Modern LLM pretraining executes forward and backward matrix multiplications in low precision (BF16 or FP8) for Tensor Core throughput while maintaining master weights and adaptive optimizer moments in FP32 so tiny gradient updates do not round to zero under weight decay.</p>
+<figure>
+<svg viewBox="0 0 600 218" role="img" aria-label="Four-stage training step: Forward pass in BF16 or FP8 with activation checkpointing feeds composite losses, which backpropagate gradients through gated residuals, chunked DeltaNet, sparse QSA, and routed MoE into an FP32 AdamW optimizer update.">
+<defs>
+<marker id="out-train-arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker>
+<marker id="out-train-coral" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#e77250"/></marker>
+</defs>
+<g fill="none" stroke-width="2">
+<path d="M280 51H316" stroke="#087c73" marker-end="url(#out-train-arr)"/>
+<path d="M453 86V113" stroke="#e77250" marker-end="url(#out-train-coral)"/>
+<path d="M318 158H282" stroke="#172d33" marker-end="url(#out-train-arr)"/>
+<path d="M146 116V88" stroke="#087c73" marker-end="url(#out-train-arr)"/>
+</g>
+<rect x="12" y="16" width="268" height="70" rx="8" fill="#d6f3ea" stroke="#087c73"/>
+<rect x="318" y="16" width="270" height="70" rx="8" fill="#fff1de" stroke="#e77250"/>
+<rect x="318" y="116" width="270" height="84" rx="8" fill="#172d33"/>
+<rect x="12" y="116" width="268" height="84" rx="8" fill="#f3faf8" stroke="#087c73"/>
+<g text-anchor="middle" fill="#172d33">
+<text x="146" y="37" font-size="13.5" font-weight="bold">1. Forward Pass (BF16 / FP8)</text>
+<text x="146" y="56" font-size="11.5">40 layers: PLE → GDN/QSA → MoE → Head</text>
+<text x="146" y="74" font-size="11" fill="#506769">Activation checkpointing saves HBM</text>
+<text x="453" y="37" font-size="13.5" font-weight="bold">2. Composite Training Loss</text>
+<text x="453" y="56" font-size="11.5">L = L_CE + λ₁ L_MoE + λ₂ L_idx + λ₃ L_MTP</text>
+<text x="453" y="74" font-size="11" fill="#506769">Teacher-forced causal shift over T tokens</text>
+<text x="453" y="137" font-size="13.5" font-weight="bold" fill="white">3. Backward Pass (Gradients)</text>
+<text x="453" y="156" font-size="11.5" fill="#d6f3ea">Uᵀ(p − one_hot) → Gated Residuals</text>
+<text x="453" y="174" font-size="11" fill="#9be0cc">GDN chunked · QSA sparse · Top-8 MoE</text>
+<text x="453" y="191" font-size="10.5" fill="#ffc7ac">All-Reduce / Reduce-Scatter grads</text>
+<text x="146" y="137" font-size="13.5" font-weight="bold">4. AdamW Optimizer (FP32)</text>
+<text x="146" y="156" font-size="11.5">Update moments m, v + weight decay</text>
+<text x="146" y="174" font-size="11" fill="#506769">Step FP32 master weights → cast BF16</text>
+<text x="146" y="191" font-size="10.5" fill="#087c73">16 bytes/param before sharding</text>
+</g>
+<text x="444" y="105" text-anchor="end" font-size="11" fill="#e77250">∂L/∂z = p − one_hot</text>
+<text x="155" y="105" text-anchor="start" font-size="11" fill="#087c73">next micro-step</text>
+</svg>
+<figcaption>Conceptual mixed-precision training step for a hybrid sparse architecture. During backward, activation checkpointing recomputes selected sublayers on the fly instead of storing every intermediate tensor across 1M-token sequences.</figcaption>
+</figure>
+<p>Even before storing activations for backpropagation, optimizer state dwarfs inference weight memory. In standard mixed-precision AdamW, every trainable parameter requires <strong>16 bytes</strong> across weights, gradients, and FP32 optimizer states:</p>
+<table>
+<thead><tr><th>State tensor</th><th>Precision</th><th>Bytes / param</th><th>35.04B main backbone</th></tr></thead>
+<tbody>
+<tr><td>Working weights</td><td>BF16</td><td>2</td><td>70.1 GB</td></tr>
+<tr><td>Gradients</td><td>BF16</td><td>2</td><td>70.1 GB</td></tr>
+<tr><td>Master weight copy</td><td>FP32</td><td>4</td><td>140.2 GB</td></tr>
+<tr><td>AdamW 1st moment <em>m</em> (mean)</td><td>FP32</td><td>4</td><td>140.2 GB</td></tr>
+<tr><td>AdamW 2nd moment <em>v</em> (variance)</td><td>FP32</td><td>4</td><td>140.2 GB</td></tr>
+<tr><td><strong>Total static training state</strong></td><td><strong>Mixed</strong></td><td><strong>16</strong></td><td><strong>~560.6 GB</strong></td></tr>
+</tbody>
+</table>
+<p class="math-note">Using FP32 gradient accumulation adds 2 bytes/param (18 bytes/param total). Training the full ~57B checkpoint (including the 20.48B PLE table) exceeds 900 GB of static state alone, requiring ZeRO/FSDP sharding across data-parallel ranks plus Expert Parallelism across MoE weights.</p>
 <h2 id="post">From completion to conversation</h2>
 <p>Pretraining learns statistical regularities from sequences. In supervised instruction tuning, an example can include user and assistant turns while only assistant labels contribute to the loss. Preference or reward training can instead increase the likelihood of responses that score well. These describe distinct learning signals. The <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B">model card</a> confirms pretraining and post-training, without specifying a reproducible mixture of data, losses and optimization steps.</p>
+<figure>
+<svg viewBox="0 0 600 180" role="img" aria-label="Conceptual three-stage LLM training lifecycle: Pretraining for 1M context and QAT NVFP4 KV, Supervised Fine-Tuning for chat and tool grammar, and Reinforcement Learning with verifiable rewards for think chains and reasoning effort.">
+<defs><marker id="out-post-arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#087c73"/></marker></defs>
+<g fill="none" stroke="#087c73" stroke-width="2" marker-end="url(#out-post-arr)">
+<path d="M186 74H210"/><path d="M388 74H412"/>
+</g>
+<rect x="10" y="16" width="176" height="116" rx="8" fill="#d6f3ea" stroke="#087c73"/>
+<rect x="212" y="16" width="176" height="116" rx="8" fill="#fff1de" stroke="#e77250"/>
+<rect x="414" y="16" width="176" height="116" rx="8" fill="#172d33"/>
+<rect x="10" y="144" width="580" height="28" rx="6" fill="#f3faf8" stroke="#cededb"/>
+<g text-anchor="middle" fill="#172d33">
+<text x="98" y="38" font-size="13.5" font-weight="bold">Stage 1 · Pretraining</text>
+<text x="98" y="59" font-size="11.5">Next-token prediction</text>
+<text x="98" y="77" font-size="11.5">Context → 1M tokens</text>
+<text x="98" y="95" font-size="11.5">QAT for NVFP4 KV</text>
+<text x="98" y="116" font-size="11" fill="#506769">Base world knowledge</text>
+<text x="300" y="38" font-size="13.5" font-weight="bold">Stage 2 · SFT</text>
+<text x="300" y="59" font-size="11.5">Assistant-only loss</text>
+<text x="300" y="77" font-size="11.5">Chat &amp; role grammar</text>
+<text x="300" y="95" font-size="11.5">Tool-call formatting</text>
+<text x="300" y="116" font-size="11" fill="#506769">Instruction following</text>
+<text x="502" y="38" font-size="13.5" font-weight="bold" fill="white">Stage 3 · RL / Pref.</text>
+<text x="502" y="59" font-size="11.5" fill="#d6f3ea">RLVR / GRPO rewards</text>
+<text x="502" y="77" font-size="11.5" fill="#d6f3ea">Math &amp; code verifiers</text>
+<text x="502" y="95" font-size="11.5" fill="#ffc7ac">&lt;think&gt; reasoning</text>
+<text x="502" y="116" font-size="11" fill="#9be0cc">reasoning_effort</text>
+<text x="300" y="162" font-size="11.5" fill="#506769">Conceptual LLM lifecycle — Qwen4’s exact training data mixture and RL schedule are unpublished.</text>
+</g>
+</svg>
+<figcaption>In modern reasoning models, reinforcement learning with verifiable rewards (RLVR, such as GRPO over unit-tested code or exact math answers) shapes multi-step <code>&lt;think&gt;</code> chains without hand-labeling every intermediate step. Qwen4’s released weights reflect both pretraining (including 1M context extension and quantization-aware NVFP4 KV training) and post-training, though the proprietary recipe is not published.</figcaption>
+</figure>
 <p>At inference the weights remain fixed. Reasoning effort (off, low, high or xhigh) conditions generation through the chat interface. More generated reasoning means more passes through the same stack. A generated tool request is text that an external program can parse, execute and return as another message.</p>
